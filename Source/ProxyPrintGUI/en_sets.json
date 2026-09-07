@@ -379,6 +379,7 @@
     {
       "id": "np",
       "name": "Nintendo Black Star Promos",
+      "limitlessId": "NP",
       "series": "NP",
       "printedTotal": 40,
       "total": 40,
@@ -396,6 +397,7 @@
     {
       "id": "ex4",
       "name": "Team Magma vs Team Aqua",
+      "limitlessId": "MA",
       "series": "EX",
       "printedTotal": 95,
       "total": 97,
@@ -445,6 +447,7 @@
     {
       "id": "ex5",
       "name": "Hidden Legends",
+      "limitlessId": "HL",
       "series": "EX",
       "printedTotal": 101,
       "total": 102,
@@ -462,6 +465,7 @@
     {
       "id": "ex6",
       "name": "FireRed & LeafGreen",
+      "limitlessId": "RG",
       "series": "EX",
       "printedTotal": 112,
       "total": 116,
@@ -479,6 +483,7 @@
     {
       "id": "pop1",
       "name": "POP Series 1",
+      "limitlessId": "P1",
       "series": "POP",
       "printedTotal": 17,
       "total": 17,
@@ -495,6 +500,7 @@
     {
       "id": "ex7",
       "name": "Team Rocket Returns",
+      "limitlessId": "TRR",
       "series": "EX",
       "printedTotal": 109,
       "total": 111,
@@ -512,6 +518,7 @@
     {
       "id": "ex8",
       "name": "Deoxys",
+      "limitlessId": "DX",
       "series": "EX",
       "printedTotal": 107,
       "total": 108,
@@ -529,6 +536,7 @@
     {
       "id": "ex9",
       "name": "Emerald",
+      "limitlessId": "EM",
       "series": "EX",
       "printedTotal": 106,
       "total": 107,
@@ -546,6 +554,7 @@
     {
       "id": "ex10",
       "name": "Unseen Forces",
+      "limitlessId": "UF",
       "series": "EX",
       "printedTotal": 115,
       "total": 145,
@@ -563,6 +572,7 @@
     {
       "id": "pop2",
       "name": "POP Series 2",
+      "limitlessId": "P2",
       "series": "POP",
       "printedTotal": 17,
       "total": 17,
@@ -579,6 +589,7 @@
     {
       "id": "ex11",
       "name": "Delta Species",
+      "limitlessId": "DS",
       "series": "EX",
       "printedTotal": 113,
       "total": 114,
@@ -596,6 +607,7 @@
     {
       "id": "ex12",
       "name": "Legend Maker",
+      "limitlessId": "LM",
       "series": "EX",
       "printedTotal": 92,
       "total": 93,
@@ -645,6 +657,7 @@
     {
       "id": "pop3",
       "name": "POP Series 3",
+      "limitlessId": "P3",
       "series": "POP",
       "printedTotal": 17,
       "total": 17,
@@ -661,6 +674,7 @@
     {
       "id": "ex13",
       "name": "Holon Phantoms",
+      "limitlessId": "HP",
       "series": "EX",
       "printedTotal": 110,
       "total": 111,
@@ -678,6 +692,7 @@
     {
       "id": "ex14",
       "name": "Crystal Guardians",
+      "limitlessId": "CG",
       "series": "EX",
       "printedTotal": 100,
       "total": 100,
@@ -695,6 +710,7 @@
     {
       "id": "pop4",
       "name": "POP Series 4",
+      "limitlessId": "P4",
       "series": "POP",
       "printedTotal": 17,
       "total": 17,
@@ -711,6 +727,7 @@
     {
       "id": "ex15",
       "name": "Dragon Frontiers",
+      "limitlessId": "DF",
       "series": "EX",
       "printedTotal": 101,
       "total": 101,
@@ -728,6 +745,7 @@
     {
       "id": "pop5",
       "name": "POP Series 5",
+      "limitlessId": "P5",
       "series": "POP",
       "printedTotal": 17,
       "total": 17,
@@ -744,6 +762,7 @@
     {
       "id": "ex16",
       "name": "Power Keepers",
+      "limitlessId": "PK",
       "series": "EX",
       "printedTotal": 108,
       "total": 108,
@@ -761,6 +780,7 @@
     {
       "id": "dp1",
       "name": "Diamond & Pearl",
+      "limitlessId": "DP",
       "series": "Diamond & Pearl",
       "printedTotal": 130,
       "total": 130,
@@ -778,6 +798,7 @@
     {
       "id": "dpp",
       "name": "DP Black Star Promos",
+      "limitlessId": "DPP",
       "series": "Diamond & Pearl",
       "printedTotal": 56,
       "total": 56,
@@ -795,6 +816,7 @@
     {
       "id": "dp2",
       "name": "Mysterious Treasures",
+      "limitlessId": "MT",
       "series": "Diamond & Pearl",
       "printedTotal": 123,
       "total": 124,
@@ -812,6 +834,7 @@
     {
       "id": "pop6",
       "name": "POP Series 6",
+      "limitlessId": "P6",
       "series": "POP",
       "printedTotal": 17,
       "total": 17,
@@ -828,6 +851,7 @@
     {
       "id": "dp3",
       "name": "Secret Wonders",
+      "limitlessId": "SW",
       "series": "Diamond & Pearl",
       "printedTotal": 132,
       "total": 132,
@@ -845,6 +869,7 @@
     {
       "id": "dp4",
       "name": "Great Encounters",
+      "limitlessId": "GE",
       "series": "Diamond & Pearl",
       "printedTotal": 106,
       "total": 106,
@@ -862,6 +887,7 @@
     {
       "id": "pop7",
       "name": "POP Series 7",
+      "limitlessId": "P7",
       "series": "POP",
       "printedTotal": 17,
       "total": 17,
@@ -878,6 +904,7 @@
     {
       "id": "dp5",
       "name": "Majestic Dawn",
+      "limitlessId": "MD",
       "series": "Diamond & Pearl",
       "printedTotal": 100,
       "total": 100,
@@ -895,6 +922,7 @@
     {
       "id": "dp6",
       "name": "Legends Awakened",
+      "limitlessId": "LA",
       "series": "Diamond & Pearl",
       "printedTotal": 146,
       "total": 146,
@@ -912,6 +940,7 @@
     {
       "id": "pop8",
       "name": "POP Series 8",
+      "limitlessId": "P8",
       "series": "POP",
       "printedTotal": 17,
       "total": 17,
@@ -928,6 +957,7 @@
     {
       "id": "dp7",
       "name": "Stormfront",
+      "limitlessId": "SF",
       "series": "Diamond & Pearl",
       "printedTotal": 100,
       "total": 106,
@@ -945,6 +975,7 @@
     {
       "id": "pl1",
       "name": "Platinum",
+      "limitlessId": "PL",
       "series": "Platinum",
       "printedTotal": 127,
       "total": 133,
@@ -962,6 +993,7 @@
     {
       "id": "pop9",
       "name": "POP Series 9",
+      "limitlessId": "P9",
       "series": "POP",
       "printedTotal": 17,
       "total": 17,
@@ -978,6 +1010,7 @@
     {
       "id": "pl2",
       "name": "Rising Rivals",
+      "limitlessId": "RR",
       "series": "Platinum",
       "printedTotal": 111,
       "total": 120,
@@ -995,6 +1028,7 @@
     {
       "id": "pl3",
       "name": "Supreme Victors",
+      "limitlessId": "SV",
       "series": "Platinum",
       "printedTotal": 147,
       "total": 153,
@@ -1012,6 +1046,7 @@
     {
       "id": "pl4",
       "name": "Arceus",
+      "limitlessId": "AR",
       "series": "Platinum",
       "printedTotal": 99,
       "total": 111,
@@ -1029,6 +1064,7 @@
     {
       "id": "ru1",
       "name": "Pokémon Rumble",
+      "limitlessId": "RM",
       "series": "Other",
       "printedTotal": 16,
       "total": 16,
@@ -1046,6 +1082,7 @@
       "id": "hgss1",
       "name": "HeartGold & SoulSilver",
       "series": "HeartGold & SoulSilver",
+      "limitlessId": "HS",
       "printedTotal": 123,
       "total": 124,
       "legalities": {
@@ -1062,6 +1099,7 @@
     {
       "id": "hsp",
       "name": "HGSS Black Star Promos",
+      "limitlessId": "HSP",
       "series": "HeartGold & SoulSilver",
       "printedTotal": 25,
       "total": 25,
@@ -1080,6 +1118,7 @@
       "id": "hgss2",
       "name": "HS—Unleashed",
       "series": "HeartGold & SoulSilver",
+      "limitlessId": "UL",
       "printedTotal": 95,
       "total": 96,
       "legalities": {
@@ -1096,6 +1135,7 @@
     {
       "id": "hgss3",
       "name": "HS—Undaunted",
+      "limitlessId": "UD",
       "series": "HeartGold & SoulSilver",
       "printedTotal": 90,
       "total": 91,
@@ -1113,6 +1153,7 @@
     {
       "id": "hgss4",
       "name": "HS—Triumphant",
+      "limitlessId": "TM",
       "series": "HeartGold & SoulSilver",
       "printedTotal": 102,
       "total": 103,
@@ -1130,6 +1171,7 @@
     {
       "id": "col1",
       "name": "Call of Legends",
+      "limitlessId": "CL",
       "series": "HeartGold & SoulSilver",
       "printedTotal": 95,
       "total": 106,
@@ -1147,6 +1189,7 @@
     {
       "id": "bwp",
       "name": "BW Black Star Promos",
+      "limitlessId": "BWP",
       "series": "Black & White",
       "printedTotal": 101,
       "total": 101,
@@ -1165,6 +1208,7 @@
     {
       "id": "bw1",
       "name": "Black & White",
+      "limitlessId": "BLW",
       "series": "Black & White",
       "printedTotal": 114,
       "total": 115,
@@ -1200,6 +1244,7 @@
     {
       "id": "bw2",
       "name": "Emerging Powers",
+      "limitlessId": "EPO",
       "series": "Black & White",
       "printedTotal": 98,
       "total": 98,
@@ -1218,6 +1263,7 @@
     {
       "id": "bw3",
       "name": "Noble Victories",
+      "limitlessId": "NVI",
       "series": "Black & White",
       "printedTotal": 101,
       "total": 102,
@@ -1236,6 +1282,7 @@
     {
       "id": "bw4",
       "name": "Next Destinies",
+      "limitlessId": "NXD",
       "series": "Black & White",
       "printedTotal": 99,
       "total": 103,
@@ -1254,6 +1301,7 @@
     {
       "id": "bw5",
       "name": "Dark Explorers",
+      "limitlessId": "DEX",
       "series": "Black & White",
       "printedTotal": 108,
       "total": 111,
@@ -1289,6 +1337,7 @@
     {
       "id": "bw6",
       "name": "Dragons Exalted",
+      "limitlessId": "DRX",
       "series": "Black & White",
       "printedTotal": 124,
       "total": 128,
@@ -1307,6 +1356,7 @@
     {
       "id": "dv1",
       "name": "Dragon Vault",
+      "limitlessId": "DRV",
       "series": "Black & White",
       "printedTotal": 20,
       "total": 21,
@@ -1325,6 +1375,7 @@
     {
       "id": "bw7",
       "name": "Boundaries Crossed",
+      "limitlessId": "BCR",
       "series": "Black & White",
       "printedTotal": 149,
       "total": 153,
@@ -1343,6 +1394,7 @@
     {
       "id": "bw8",
       "name": "Plasma Storm",
+      "limitlessId": "PLS",
       "series": "Black & White",
       "printedTotal": 135,
       "total": 138,
@@ -1361,6 +1413,7 @@
     {
       "id": "bw9",
       "name": "Plasma Freeze",
+      "limitlessId": "PLF",
       "series": "Black & White",
       "printedTotal": 116,
       "total": 122,
@@ -1379,6 +1432,7 @@
     {
       "id": "bw10",
       "name": "Plasma Blast",
+      "limitlessId": "PLB",
       "series": "Black & White",
       "printedTotal": 101,
       "total": 105,
@@ -1397,6 +1451,7 @@
     {
       "id": "xyp",
       "name": "XY Black Star Promos",
+      "limitlessId": "XYP",
       "series": "XY",
       "printedTotal": 211,
       "total": 216,
@@ -1415,6 +1470,7 @@
     {
       "id": "bw11",
       "name": "Legendary Treasures",
+      "limitlessId": "LTR",
       "series": "Black & White",
       "printedTotal": 113,
       "total": 140,
@@ -1433,6 +1489,7 @@
     {
       "id": "xy0",
       "name": "Kalos Starter Set",
+      "limitlessId": "KSS",
       "series": "XY",
       "printedTotal": 39,
       "total": 39,
@@ -1451,6 +1508,7 @@
     {
       "id": "xy1",
       "name": "XY",
+      "limitlessId": "XY",
       "series": "XY",
       "printedTotal": 146,
       "total": 146,
@@ -1469,6 +1527,7 @@
     {
       "id": "xy2",
       "name": "Flashfire",
+      "limitlessId": "FLF",
       "series": "XY",
       "printedTotal": 106,
       "total": 110,
@@ -1504,6 +1563,7 @@
     {
       "id": "xy3",
       "name": "Furious Fists",
+      "limitlessId": "FFI",
       "series": "XY",
       "printedTotal": 111,
       "total": 114,
@@ -1522,6 +1582,7 @@
     {
       "id": "xy4",
       "name": "Phantom Forces",
+      "limitlessId": "PHF",
       "series": "XY",
       "printedTotal": 119,
       "total": 124,
@@ -1540,6 +1601,7 @@
     {
       "id": "xy5",
       "name": "Primal Clash",
+      "limitlessId": "PRC",
       "series": "XY",
       "printedTotal": 160,
       "total": 164,
@@ -1558,6 +1620,7 @@
     {
       "id": "dc1",
       "name": "Double Crisis",
+      "limitlessId": "DCR",
       "series": "XY",
       "printedTotal": 34,
       "total": 34,
@@ -1576,6 +1639,7 @@
     {
       "id": "xy6",
       "name": "Roaring Skies",
+      "limitlessId": "ROS",
       "series": "XY",
       "printedTotal": 108,
       "total": 112,
@@ -1594,6 +1658,7 @@
     {
       "id": "xy7",
       "name": "Ancient Origins",
+      "limitlessId": "AOR",
       "series": "XY",
       "printedTotal": 98,
       "total": 100,
@@ -1612,6 +1677,7 @@
     {
       "id": "xy8",
       "name": "BREAKthrough",
+      "limitlessId": "BKT",
       "series": "XY",
       "printedTotal": 162,
       "total": 165,
@@ -1647,6 +1713,7 @@
     {
       "id": "xy9",
       "name": "BREAKpoint",
+      "limitlessId": "BKP",
       "series": "XY",
       "printedTotal": 122,
       "total": 126,
@@ -1665,6 +1732,7 @@
     {
       "id": "g1",
       "name": "Generations",
+      "limitlessId": "GEN",
       "series": "XY",
       "printedTotal": 83,
       "total": 117,
@@ -1683,6 +1751,7 @@
     {
       "id": "xy10",
       "name": "Fates Collide",
+      "limitlessId": "FCO",
       "series": "XY",
       "printedTotal": 124,
       "total": 129,
@@ -1701,6 +1770,7 @@
     {
       "id": "xy11",
       "name": "Steam Siege",
+      "limitlessId": "STS",
       "series": "XY",
       "printedTotal": 114,
       "total": 116,
@@ -1736,6 +1806,7 @@
     {
       "id": "xy12",
       "name": "Evolutions",
+      "limitlessId": "EVO",
       "series": "XY",
       "printedTotal": 108,
       "total": 113,
@@ -1754,6 +1825,7 @@
     {
       "id": "sm1",
       "name": "Sun & Moon",
+      "limitlessId": "SUM",
       "series": "Sun & Moon",
       "printedTotal": 149,
       "total": 173,
@@ -1772,6 +1844,7 @@
     {
       "id": "smp",
       "name": "SM Black Star Promos",
+      "limitlessId": "SMP",
       "series": "Sun & Moon",
       "printedTotal": 248,
       "total": 250,
@@ -1790,6 +1863,7 @@
     {
       "id": "sm2",
       "name": "Guardians Rising",
+      "limitlessId": "GRI",
       "series": "Sun & Moon",
       "printedTotal": 145,
       "total": 180,
@@ -1808,6 +1882,7 @@
     {
       "id": "sm3",
       "name": "Burning Shadows",
+      "limitlessId": "BUS",
       "series": "Sun & Moon",
       "printedTotal": 147,
       "total": 177,
@@ -1826,6 +1901,7 @@
     {
       "id": "sm35",
       "name": "Shining Legends",
+      "limitlessId": "SLG",
       "series": "Sun & Moon",
       "printedTotal": 73,
       "total": 81,
@@ -1844,6 +1920,7 @@
     {
       "id": "sm4",
       "name": "Crimson Invasion",
+      "limitlessId": "CIN",
       "series": "Sun & Moon",
       "printedTotal": 111,
       "total": 126,
@@ -1879,6 +1956,7 @@
     {
       "id": "sm5",
       "name": "Ultra Prism",
+      "limitlessId": "UPR",
       "series": "Sun & Moon",
       "printedTotal": 156,
       "total": 178,
@@ -1897,6 +1975,7 @@
     {
       "id": "sm6",
       "name": "Forbidden Light",
+      "limitlessId": "FLI",
       "series": "Sun & Moon",
       "printedTotal": 131,
       "total": 150,
@@ -1915,6 +1994,7 @@
     {
       "id": "sm7",
       "name": "Celestial Storm",
+      "limitlessId": "CES",
       "series": "Sun & Moon",
       "printedTotal": 168,
       "total": 187,
@@ -1933,6 +2013,7 @@
     {
       "id": "sm75",
       "name": "Dragon Majesty",
+      "limitlessId": "DRM",
       "series": "Sun & Moon",
       "printedTotal": 70,
       "total": 80,
@@ -1968,6 +2049,7 @@
     {
       "id": "sm8",
       "name": "Lost Thunder",
+      "limitlessId": "LOT",
       "series": "Sun & Moon",
       "printedTotal": 214,
       "total": 240,
@@ -1986,6 +2068,7 @@
     {
       "id": "sm9",
       "name": "Team Up",
+      "limitlessId": "TEU",
       "series": "Sun & Moon",
       "printedTotal": 181,
       "total": 198,
@@ -2004,6 +2087,7 @@
     {
       "id": "det1",
       "name": "Detective Pikachu",
+      "limitlessId": "DET",
       "series": "Sun & Moon",
       "printedTotal": 18,
       "total": 18,
@@ -2022,6 +2106,7 @@
     {
       "id": "sm10",
       "name": "Unbroken Bonds",
+      "limitlessId": "UNB",
       "series": "Sun & Moon",
       "printedTotal": 214,
       "total": 234,
@@ -2040,6 +2125,7 @@
     {
       "id": "sm11",
       "name": "Unified Minds",
+      "limitlessId": "UNM",
       "series": "Sun & Moon",
       "printedTotal": 236,
       "total": 260,
@@ -2058,6 +2144,7 @@
     {
       "id": "sm115",
       "name": "Hidden Fates",
+      "limitlessId": "HIF",
       "series": "Sun & Moon",
       "printedTotal": 68,
       "total": 69,
@@ -2076,6 +2163,7 @@
     {
       "id": "sma",
       "name": "Hidden Fates Shiny Vault",
+      "limitlessId": "HIF",
       "series": "Sun & Moon",
       "printedTotal": 94,
       "total": 94,
@@ -2111,6 +2199,7 @@
     {
       "id": "sm12",
       "name": "Cosmic Eclipse",
+      "limitlessId": "CEC",
       "series": "Sun & Moon",
       "printedTotal": 236,
       "total": 272,
@@ -2129,6 +2218,7 @@
     {
       "id": "swshp",
       "name": "SWSH Black Star Promos",
+      "limitlessId": "SP",
       "series": "Sword & Shield",
       "printedTotal": 307,
       "total": 304,
@@ -2148,6 +2238,7 @@
     {
       "id": "swsh1",
       "name": "Sword & Shield",
+      "limitlessId": "SSH",
       "series": "Sword & Shield",
       "printedTotal": 202,
       "total": 216,
@@ -2166,6 +2257,7 @@
     {
       "id": "swsh2",
       "name": "Rebel Clash",
+      "limitlessId": "RCL",
       "series": "Sword & Shield",
       "printedTotal": 192,
       "total": 209,
@@ -2184,6 +2276,7 @@
     {
       "id": "swsh3",
       "name": "Darkness Ablaze",
+      "limitlessId": "DAA",
       "series": "Sword & Shield",
       "printedTotal": 189,
       "total": 201,
@@ -2220,6 +2313,7 @@
     {
       "id": "swsh35",
       "name": "Champion's Path",
+      "limitlessId": "CPA",
       "series": "Sword & Shield",
       "printedTotal": 73,
       "total": 80,
@@ -2238,6 +2332,7 @@
     {
       "id": "swsh4",
       "name": "Vivid Voltage",
+      "limitlessId": "VIV",
       "series": "Sword & Shield",
       "printedTotal": 185,
       "total": 203,
@@ -2256,6 +2351,7 @@
     {
       "id": "swsh45",
       "name": "Shining Fates",
+      "limitlessId": "SHF",
       "series": "Sword & Shield",
       "printedTotal": 72,
       "total": 73,
@@ -2274,6 +2370,7 @@
     {
       "id": "swsh45sv",
       "name": "Shining Fates Shiny Vault",
+      "limitlessId": "SHF",
       "series": "Sword & Shield",
       "printedTotal": 122,
       "total": 122,
@@ -2292,6 +2389,7 @@
     {
       "id": "swsh5",
       "name": "Battle Styles",
+      "limitlessId": "BST",
       "series": "Sword & Shield",
       "printedTotal": 163,
       "total": 183,
@@ -2310,6 +2408,7 @@
     {
       "id": "swsh6",
       "name": "Chilling Reign",
+      "limitlessId": "CRE",
       "series": "Sword & Shield",
       "printedTotal": 198,
       "total": 233,
@@ -2328,6 +2427,7 @@
     {
       "id": "swsh7",
       "name": "Evolving Skies",
+      "limitlessId": "EVS",
       "series": "Sword & Shield",
       "printedTotal": 203,
       "total": 237,
@@ -2363,6 +2463,7 @@
     {
       "id": "cel25",
       "name": "Celebrations",
+      "limitlessId": "CEL",
       "series": "Sword & Shield",
       "printedTotal": 25,
       "total": 25,
@@ -2381,6 +2482,7 @@
     {
       "id": "cel25c",
       "name": "Celebrations: Classic Collection",
+      "limitlessId": "CEL",
       "series": "Sword & Shield",
       "printedTotal": 25,
       "total": 25,
@@ -2398,6 +2500,7 @@
     {
       "id": "swsh8",
       "name": "Fusion Strike",
+      "limitlessId": "FST",
       "series": "Sword & Shield",
       "printedTotal": 264,
       "total": 284,
@@ -2416,6 +2519,7 @@
     {
       "id": "swsh9",
       "name": "Brilliant Stars",
+      "limitlessId": "BRS",
       "series": "Sword & Shield",
       "printedTotal": 172,
       "total": 186,
@@ -2454,6 +2558,7 @@
     {
       "id": "swsh10",
       "name": "Astral Radiance",
+      "limitlessId": "ASR",
       "series": "Sword & Shield",
       "printedTotal": 189,
       "total": 216,
@@ -2492,6 +2597,7 @@
     {
       "id": "pgo",
       "name": "Pokémon GO",
+      "limitlessId": "PGO",
       "series": "Sword & Shield",
       "printedTotal": 78,
       "total": 88,
@@ -2529,6 +2635,7 @@
     {
       "id": "swsh11",
       "name": "Lost Origin",
+      "limitlessId": "LOR",
       "series": "Sword & Shield",
       "printedTotal": 196,
       "total": 217,
@@ -2567,6 +2674,7 @@
     {
       "id": "swsh12",
       "name": "Silver Tempest",
+      "limitlessId": "SIT",
       "series": "Sword & Shield",
       "printedTotal": 195,
       "total": 215,
@@ -2605,6 +2713,7 @@
     {
       "id": "swsh12pt5",
       "name": "Crown Zenith",
+      "limitlessId": "CRZ",
       "series": "Sword & Shield",
       "printedTotal": 159,
       "total": 160,
@@ -2643,6 +2752,7 @@
     {
       "id": "svp",
       "name": "Scarlet & Violet Black Star Promos",
+      "limitlessId": "SVP",
       "series": "Scarlet & Violet",
       "printedTotal": 102,
       "total": 75,
@@ -2662,6 +2772,7 @@
     {
       "id": "sve",
       "name": "Scarlet & Violet Energies",
+      "limitlessId": "SVE",
       "series": "Scarlet & Violet",
       "printedTotal": 8,
       "total": 8,
@@ -2681,6 +2792,7 @@
     {
       "id": "sv1",
       "name": "Scarlet & Violet",
+      "limitlessId": "SVI",
       "series": "Scarlet & Violet",
       "printedTotal": 198,
       "total": 258,
@@ -2700,6 +2812,7 @@
     {
       "id": "sv2",
       "name": "Paldea Evolved",
+      "limitlessId": "PAL",
       "series": "Scarlet & Violet",
       "printedTotal": 193,
       "total": 279,
@@ -2719,6 +2832,7 @@
     {
       "id": "sv3",
       "name": "Obsidian Flames",
+      "limitlessId": "OBF",
       "series": "Scarlet & Violet",
       "printedTotal": 197,
       "total": 230,
@@ -2738,6 +2852,7 @@
     {
       "id": "sv3pt5",
       "name": "151",
+      "limitlessId": "MEW",
       "series": "Scarlet & Violet",
       "printedTotal": 165,
       "total": 207,
@@ -2757,6 +2872,7 @@
     {
       "id": "sv4",
       "name": "Paradox Rift",
+      "limitlessId": "PAR",
       "series": "Scarlet & Violet",
       "printedTotal": 182,
       "total": 266,
@@ -2776,6 +2892,7 @@
     {
       "id": "sv4pt5",
       "name": "Paldean Fates",
+      "limitlessId": "PAF",
       "series": "Scarlet & Violet",
       "printedTotal": 91,
       "total": 245,
@@ -2795,6 +2912,7 @@
     {
       "id": "sv5",
       "name": "Temporal Forces",
+      "limitlessId": "TEF",
       "series": "Scarlet & Violet",
       "printedTotal": 162,
       "total": 218,
@@ -2814,6 +2932,7 @@
     {
       "id": "sv6",
       "name": "Twilight Masquerade",
+      "limitlessId": "TWM",
       "series": "Scarlet & Violet",
       "printedTotal": 167,
       "total": 226,
@@ -2833,6 +2952,7 @@
     {
       "id": "sv6pt5",
       "name": "Shrouded Fable",
+      "limitlessId": "SFA",
       "series": "Scarlet & Violet",
       "printedTotal": 64,
       "total": 99,
@@ -2852,6 +2972,7 @@
     {
       "id": "sv7",
       "name": "Stellar Crown",
+      "limitlessId": "SCR",
       "series": "Scarlet & Violet",
       "printedTotal": 142,
       "total": 175,
@@ -2871,6 +2992,7 @@
     {
       "id": "sv8",
       "name": "Surging Sparks",
+      "limitlessId": "SSP",
       "series": "Scarlet & Violet",
       "printedTotal": 191,
       "total": 252,
@@ -2890,6 +3012,7 @@
     {
       "id": "sv8pt5",
       "name": "Prismatic Evolutions",
+      "limitlessId": "PRE",
       "series": "Scarlet & Violet",
       "printedTotal": 131,
       "total": 180,
@@ -2909,6 +3032,7 @@
     {
       "id": "sv9",
       "name": "Journey Together",
+      "limitlessId": "JTG",
       "series": "Scarlet & Violet",
       "printedTotal": 159,
       "total": 190,
@@ -2928,6 +3052,7 @@
     {
       "id": "sv10",
       "name": "Destined Rivals",
+      "limitlessId": "DRI",
       "series": "Scarlet & Violet",
       "printedTotal": 182,
       "total": 244,
@@ -2947,6 +3072,7 @@
     {
       "id": "zsv10pt5",
       "name": "Black Bolt",
+      "limitlessId": "BLK",
       "series": "Scarlet & Violet",
       "printedTotal": 86,
       "total": 172,
@@ -2966,6 +3092,7 @@
     {
       "id": "rsv10pt5",
       "name": "White Flare",
+      "limitlessId": "WHT",
       "series": "Scarlet & Violet",
       "printedTotal": 86,
       "total": 173,
@@ -2985,6 +3112,7 @@
     {
       "id": "me1",
       "name": "Mega Evolution",
+      "limitlessId": "MEG",
       "series": "Mega Evolution",
       "printedTotal": 132,
       "total": 188,
@@ -3004,6 +3132,7 @@
     {
       "id": "me2",
       "name": "Phantasmal Flames",
+      "limitlessId": "PFL",
       "series": "Mega Evolution",
       "printedTotal": 94,
       "total": 130,
@@ -3023,6 +3152,7 @@
     {
       "id": "me2pt5",
       "name": "Ascended Heroes",
+      "limitlessId": "ASC",
       "series": "Mega Evolution",
       "printedTotal": 217,
       "total": 295,
@@ -3042,6 +3172,7 @@
     {
       "id": "me3",
       "name": "Perfect Order",
+      "limitlessId": "POR",
       "series": "Mega Evolution",
       "printedTotal": 88,
       "total": 124,
@@ -3061,6 +3192,7 @@
     {
       "id": "me4",
       "name": "Chaos Rising",
+      "limitlessId": "CRI",
       "series": "Mega Evolution",
       "printedTotal": 86,
       "total": 122,
@@ -3080,6 +3212,7 @@
     {
       "id": "me5",
       "name": "Pitch Black",
+      "limitlessId": "PBL",
       "series": "Mega Evolution",
       "printedTotal": 84,
       "total": 120,
