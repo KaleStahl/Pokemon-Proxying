@@ -40,7 +40,9 @@ image_cache_lock = threading.Lock()
 image_reader_cache = {}
 image_reader_cache_lock = threading.Lock()
 image_session = requests.Session()
+api_session = requests.Session()
 CARD_QUERY_PAGE_SIZE = 100
+API_CARDS_URL = "https://api.pokemontcg.io/v2/cards"
 card_lookup_cache = {}
 card_lookup_cache_lock = threading.Lock()
 
@@ -191,6 +193,164 @@ def build_unique(deck_lines):
         counts[key] += count
 
     return unique, counts
+
+def exception_message(error):
+    description = getattr(error, "description", None)
+    if isinstance(description, bytes):
+        return description.decode("utf-8", errors="replace")
+    if isinstance(description, str):
+        return description
+
+    try:
+        return str(error)
+    except TypeError:
+        return "{} {}".format(type(error).__name__, repr(error.args))
+
+def fetch_limitless_cards(query, page, page_size=250):
+    headers = {"User-Agent": "Mozilla/5.0"}
+    api_key = RestClient.api_key
+    if api_key is None:
+        api_key = os.getenv("POKEMONTCG_IO_API_KEY")
+    if api_key:
+        headers["X-Api-Key"] = api_key
+
+    response = api_session.get(
+        API_CARDS_URL,
+        params={"q": query, "page": page, "pageSize": page_size},
+        headers=headers,
+        timeout=20
+    )
+    if not response.ok:
+        detail = response.text.strip()
+        if "html" in response.headers.get("Content-Type", "").casefold():
+            detail = "upstream service returned an HTML error page"
+        elif len(detail) > 300:
+            detail = detail[:300] + "..."
+        raise RuntimeError(
+            "Pokémon TCG API returned HTTP {}: {}".format(
+                response.status_code,
+                detail
+            )
+        )
+
+    payload = response.json()
+    cards = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(cards, list):
+        raise ValueError("Pokémon TCG API response did not contain a card list.")
+    return cards
+
+def build_limitless_image_list(deck_lines, set_records):
+    unique = {}
+    counts = {}
+    for line in deck_lines:
+        parsed = parse_line(line)
+        if not parsed:
+            continue
+
+        count, name, set_code, number = parsed
+        key = (
+            " ".join(name.split()).casefold(),
+            number.upper(),
+            set_code.upper()
+        )
+        if key not in unique:
+            unique[key] = {
+                "name": name,
+                "number": number,
+                "set_code": set_code.upper()
+            }
+            counts[key] = 0
+        counts[key] += count
+
+    if not unique:
+        raise ValueError("No valid Limitless card lines were found. Use lines like '4 Pikachu SVI 25'.")
+
+    set_ids_by_limitless_code = {}
+    for set_record in set_records:
+        limitless_code = set_record.get("limitlessId")
+        api_set_id = set_record.get("id")
+        if limitless_code and api_set_id:
+            set_ids_by_limitless_code.setdefault(limitless_code.upper(), set()).add(api_set_id)
+
+    cards_by_limitless_code = {}
+    lookup_errors = {}
+    grouped_items = {}
+    missing_cards = []
+
+    for key, item in unique.items():
+        limitless_code = item["set_code"]
+        api_set_ids = set_ids_by_limitless_code.get(limitless_code, set())
+        if not api_set_ids:
+            missing_cards.append({
+                **item,
+                "count": counts[key],
+                "error": "No API set ID is mapped to Limitless set code {}.".format(limitless_code)
+            })
+            continue
+        grouped_items.setdefault(limitless_code, []).append((key, item, api_set_ids))
+
+    for limitless_code, items in grouped_items.items():
+        api_set_ids = sorted({api_set_id for _, _, ids in items for api_set_id in ids})
+        numbers = sorted({item["number"] for _, item, _ in items})
+        set_query = " OR ".join("set.id:{}".format(api_set_id) for api_set_id in api_set_ids)
+        number_query = " OR ".join('number:"{}"'.format(number) for number in numbers)
+        query = "({}) ({})".format(set_query, number_query)
+
+        cards = []
+        page = 1
+        try:
+            while True:
+                page_cards = fetch_limitless_cards(query, page)
+                cards.extend(page_cards)
+                if len(page_cards) < 250:
+                    break
+                page += 1
+        except Exception as error:
+            lookup_errors[limitless_code] = exception_message(error)
+        cards_by_limitless_code[limitless_code] = cards
+
+    image_urls = []
+    image_records = []
+    for key, item in unique.items():
+        if not set_ids_by_limitless_code.get(item["set_code"]):
+            continue
+
+        cards = cards_by_limitless_code.get(item["set_code"], [])
+        api_set_ids = set_ids_by_limitless_code[item["set_code"]]
+        set_number_matches = [
+            card for card in cards
+            if card.get("set", {}).get("id") in api_set_ids
+            and str(card.get("number", "")).upper() == item["number"].upper()
+        ]
+        exact_matches = [
+            card for card in set_number_matches
+            if " ".join(str(card.get("name", "")).split()).casefold()
+            == " ".join(item["name"].split()).casefold()
+        ]
+
+        if len(exact_matches) == 1:
+            image_url = exact_matches[0].get("images", {}).get("large")
+            if image_url:
+                image_urls.extend([image_url] * counts[key])
+                image_records.append((item, counts[key], image_url))
+                continue
+            error_message = "The exact card match has no large image URL."
+        elif len(exact_matches) > 1:
+            error_message = "More than one exact card matched this name, set, and number."
+        elif set_number_matches:
+            error_message = "The set and collector number matched, but the card name did not match exactly."
+        elif item["set_code"] in lookup_errors:
+            error_message = "API lookup failed: {}".format(lookup_errors[item["set_code"]])
+        else:
+            error_message = "No card matched this API set and exact collector number."
+
+        missing_cards.append({
+            **item,
+            "count": counts[key],
+            "error": error_message
+        })
+
+    return image_urls, missing_cards, image_records
 
 ### Build possible number variants based on set code and original number, to maximize chances of matching weird promo numbering schemes
 ### (Limitless/TGCLive uses different numbering sometimes so this hopefully catches those)

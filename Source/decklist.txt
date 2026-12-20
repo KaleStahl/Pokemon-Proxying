@@ -1,7 +1,34 @@
-Pokémon: 0
+Pokémon: 20
+3 Seedot DX 71
+2 Nuzleaf HL 45
+1 Nuzleaf LM 41
+3 Shiftry ex CG 97
+1 Cacnea PK 46
+1 Cacnea SS 57
+2 Cacturne CG 15
+1 Holon's Castform HP 44
+1 Jirachi DX 9
+1 Mew P5 3
+1 Roselia LM 42
+1 Jolteon Star PK 101
+1 Absol ex PK 92
+1 Holon's Magnemite DS 70
 
-Trainer: 2
+Trainer: 29
+5 Rocket's Admin. TRR 86
+3 Holon Mentor DS 93
+1 Holon Adventurer HP 85
+1 Holon Scientist DS 97
+4 Warp Point UF 93
+4 Holon Transceiver DS 98
+2 Windstorm CG 85
+2 Rare Candy HP 90
+2 Pow! Hand Extension TRR 85
+1 Pokémon Retriever TRR 84
+2 Crystal Beach CG 75
 2 Ancient Technical Machine [Rock] HL 85
 
-Energy: 3
-3 Holon Energy WP DS 106
+Energy: 11
+4 Multi Energy EM 89
+4 Darkness Energy PK 87
+3 Fighting Energy RS 105
