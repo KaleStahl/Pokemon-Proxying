@@ -1,28 +1,35 @@
 '''
 UserInterface.py
 Created on 2026-08-24 by Kale Stahl
-Last Updated on 2026-08-24 by Kale Stahl
+Last Updated on 2026-12-20 by Kale Stahl
 '''
 
 import os
-import json
+import math
 import queue
+import re
 import sys
 import threading
-from logging import root
 import tkinter as tk
+from collections import OrderedDict
+from tkinter import colorchooser
 from tkinter import ttk
-from tkinter.filedialog import asksaveasfile, askopenfilename
+from tkinter import filedialog
 from tkinter import messagebox
-import math
-from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from PIL import Image, ImageTk
+from PIL import ImageTk
+from reportlab.lib.units import inch
 
 _source_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _source_dir not in sys.path:
     sys.path.insert(0, _source_dir)
-import ProxiesFromDeck as proxies
+import ProxyResolver as proxies
+import CardSearch
+import CustomCards
+from PDFGenerator import PDFGenerator
+from PDFOptions import DEFAULT_CARD_BACK_FILE, PDFOptions
+from paperSize import PaperSizes
+import Workspace
 
 class UserInterface:
     """Class to create the application GUI."""
@@ -35,9 +42,36 @@ class UserInterface:
     def __init__(self, root):
         self._root = root
         self._generation_results = queue.Queue()
-        self._preview_urls = []
+        self._generation_progress = queue.Queue()
+        self._generation_active = False
+        self._preview_cards = []
         self._preview_page = 0
         self._preview_photo = None
+        self._preview_zoom = 1.0
+        self._preview_render_cache = OrderedDict()
+        self._fetched_decklist = None
+        self._fetched_decklist_format = None
+        self._pdf_options = PDFOptions()
+        self._pdf_generator = PDFGenerator()
+        self._card_search_results = queue.Queue()
+        self._card_search_active = False
+        self._card_search_sets = None
+        self._card_search_photos = []
+        self._card_search_popup = None
+        self._card_search_all_results = []
+        self._card_search_selected_cards = {}
+        self._card_search_hover_window = None
+        self._card_search_hover_photo = None
+        self._card_search_after_id = None
+        self._border_extension_window = None
+        self._api_key_menu = None
+        self._workspace_file = None
+        self._new_workspace_after_pdf = False
+        self._close_after_pdf_save = False
+        self._last_saved_workspace_state = None
+        self._custom_card_popup = None
+        self._decklist_collate_after_id = None
+        self._collating_decklist = False
 
     ### EVENT HANDLER FUNCTIONS ###
     def uxReadMe(self):
@@ -67,97 +101,237 @@ class UserInterface:
         return None
 
     def onClose(self, window):
+        if self._workspaceHasUnsavedChanges():
+            choice = self._promptSaveChoice(
+                "Exit",
+                "Save changes before exiting?"
+            )
+            if choice is None:
+                return None
+            if choice in ("workspace", "both") and not self.uxSaveWorkspace():
+                return None
+            if choice in ("pdf", "both"):
+                self._close_after_pdf_save = True
+                self.uxSavePDFAs()
+                if not self._generation_active:
+                    self._close_after_pdf_save = False
+                return None
+            if choice != "neither" and choice != "workspace":
+                return None
         window.destroy()
         return None
 
-    def uxGenerateProxies(self):
+    def _captureWorkspaceState(self):
+        options = (
+            self._buildPDFOptionsFromControls()
+            if hasattr(self, "_paper_var")
+            else self._pdf_options
+        )
+        border_extension_selections = (
+            Workspace.serialize_border_extension_selections(
+                self._pdf_generator.get_border_extension_selections()
+            )
+        )
+        return (
+            self._decklist.get("1.0", "end-1c").strip(),
+            self._decklist_format.get(),
+            Workspace.serialize_pdf_options(options),
+            tuple(sorted(
+                border_extension_selections,
+                key=lambda selection: (
+                    selection["decklist_format"],
+                    selection["set_code"],
+                    selection["number"]
+                )
+            ))
+        )
+
+    def _workspaceHasUnsavedChanges(self):
+        if self._last_saved_workspace_state is None:
+            return True
+        try:
+            return self._captureWorkspaceState() != self._last_saved_workspace_state
+        except (KeyError, StopIteration, TypeError, ValueError, RuntimeError):
+            return True
+
+    def uxFetchImages(self):
+        return self._startGeneration(None, fetch_only=True)
+
+    def _startGeneration(self, output_file, fetch_only=False):
+        self._collateDecklist()
         decklist = self._decklist.get("1.0", "end-1c").strip()
+        decklist_format = self._decklist_format.get()
         if not decklist:
-            messagebox.showwarning("Empty decklist", "Paste a decklist before generating proxies.")
+            messagebox.showwarning("Empty decklist", "Paste a decklist before fetching images.")
             return None
 
-        if self._decklist_format.get() != "Limitless":
-            messagebox.showwarning("Unsupported format", "Only Limitless decklists are currently supported.")
+        if decklist_format not in (proxies.LIMITLESS_FORMAT, proxies.PTCGO_FORMAT):
+            messagebox.showwarning("Unsupported format", "Choose a supported decklist format.")
             return None
 
-        self._generate_button.config(state="disabled")
-        self._preview_urls = []
-        self._preview_page = 0
-        self._preview_canvas.delete("all")
-        self._page_label.config(text="No preview")
-        self._previous_button.config(state="disabled")
-        self._next_button.config(state="disabled")
-        self._status.set("Looking up exact Limitless cards and preparing preview...")
+        if self._generation_active:
+            messagebox.showwarning("Generation in progress", "Wait for the current generation to finish.")
+            return None
+
+        if not fetch_only and not self._readPDFOptions():
+            return None
+        if output_file is not None:
+            self._pdf_options.output_file = output_file
+
+        self._generation_active = True
+        self._generation_progress_bar.configure(maximum=1, value=0)
+        self._generation_progress_bar.grid()
+        self._fetch_images_button.config(state="disabled")
+        self._generate_preview_button.config(state="disabled")
+        self._decklist.configure(state="disabled")
+        self._decklist_format_combobox.configure(state="disabled")
+        self._import_decklist_button.config(state="disabled")
+        self._add_card_button.config(state="disabled")
+        self._add_custom_cards_button.config(state="disabled")
+        if fetch_only:
+            self._status.set("Fetching and caching card images for this decklist...")
+        else:
+            self._status.set("Preparing card images and generating PDF...")
+        pdf_options = self._pdf_options
 
         def generate():
             try:
-                deck_lines = decklist.splitlines()
-                set_data_path = os.path.join(os.path.dirname(__file__), "en_sets.json")
-                with open(set_data_path, "r", encoding="utf-8") as set_data_file:
-                    set_records = json.load(set_data_file)
-                image_urls, missing_cards, image_records = proxies.build_limitless_image_list(
-                    deck_lines,
-                    set_records
+                image_urls, missing_cards = self._pdf_generator(
+                    decklist,
+                    pdf_options,
+                    output_file,
+                    decklist_format,
+                    progress_callback=self._reportGenerationProgress
                 )
-
-                image_errors = {}
-                with ThreadPoolExecutor(max_workers=12) as executor:
-                    futures = {
-                        executor.submit(proxies.get_image, image_url): image_url
-                        for image_url in {url for _, _, url in image_records}
-                    }
-                    for future in as_completed(futures):
-                        try:
-                            future.result()
-                        except Exception as error:
-                            image_errors[futures[future]] = proxies.exception_message(error)
-
-                image_urls = []
-                for item, count, image_url in image_records:
-                    if image_url in image_errors:
-                        missing_cards.append({
-                            "name": item["name"],
-                            "set_code": item["set_code"],
-                            "number": item["number"],
-                            "count": count,
-                            "error": "Card image download failed: {}".format(image_errors[image_url])
-                        })
-                    else:
-                        image_urls.extend([image_url] * count)
-
-                self._generation_results.put((image_urls, missing_cards, None))
+                self._generation_results.put(
+                    (
+                        decklist,
+                        decklist_format,
+                        image_urls,
+                        missing_cards,
+                        None,
+                        output_file,
+                        fetch_only
+                    )
+                )
             except Exception as error:
-                self._generation_results.put((None, None, proxies.exception_message(error)))
+                self._generation_results.put(
+                    (
+                        decklist,
+                        decklist_format,
+                        None,
+                        None,
+                        proxies.exception_message(error),
+                        output_file,
+                        fetch_only
+                    )
+                )
 
         threading.Thread(target=generate, daemon=True).start()
         self._root.after(100, self._pollGenerationResults)
         return None
 
+    def _reportGenerationProgress(self, stage, completed, total):
+        self._generation_progress.put((stage, completed, total))
+
+    def _drainGenerationProgress(self):
+        latest_progress = None
+        while True:
+            try:
+                latest_progress = self._generation_progress.get_nowait()
+            except queue.Empty:
+                return latest_progress
+
+    def _updateGenerationProgress(self, stage, completed, total):
+        stage_labels = {
+            "lookup": "Looking up card batches",
+            "fallback": "Checking unmatched cards",
+            "images": "Downloading card images",
+            "pdf": "Generating PDF"
+        }
+        label = stage_labels.get(stage, "Preparing decklist")
+        self._generation_progress_bar.configure(
+            maximum=max(total, 1),
+            value=completed
+        )
+        self._status.set("{} ({}/{})...".format(label, completed, total))
+
     def _pollGenerationResults(self):
+        progress = self._drainGenerationProgress()
+        if progress is not None:
+            self._updateGenerationProgress(*progress)
         try:
-            image_urls, missing_cards, error = self._generation_results.get_nowait()
+            (
+                decklist,
+                decklist_format,
+                image_urls,
+                missing_cards,
+                error,
+                output_file,
+                fetch_only
+            ) = self._generation_results.get_nowait()
         except queue.Empty:
             self._root.after(100, self._pollGenerationResults)
             return None
 
-        self._generate_button.config(state="normal")
+        self._drainGenerationProgress()
+        self._generation_progress_bar.grid_remove()
+        self._generation_active = False
+        reset_workspace_after_pdf = self._new_workspace_after_pdf
+        self._new_workspace_after_pdf = False
+        close_after_pdf_save = getattr(self, "_close_after_pdf_save", False)
+        self._close_after_pdf_save = False
+        self._fetch_images_button.config(state="normal")
+        self._generate_preview_button.config(state="normal")
+        self._decklist.configure(state="normal")
+        self._decklist_format_combobox.configure(state="readonly")
+        self._import_decklist_button.config(state="normal")
+        self._add_card_button.config(state="normal")
+        self._add_custom_cards_button.config(state="normal")
         if error is not None:
-            self._status.set("Proxy generation failed.")
-            messagebox.showerror("Proxy generation failed", error)
+            self._status.set(
+                "Image fetch failed." if fetch_only else "PDF generation failed."
+            )
+            messagebox.showerror(
+                "Image fetch failed" if fetch_only else "PDF generation failed",
+                error
+            )
             return None
 
-        self._preview_urls = image_urls
+        self._fetched_decklist = decklist
+        self._fetched_decklist_format = decklist_format
+        if fetch_only:
+            self._status.set(
+                "Fetched and cached {} card images. Adjust the layout, then generate a preview."
+                .format(len(image_urls))
+            )
+            if missing_cards:
+                self.uxShowMissingCards(missing_cards)
+            return None
+
+        self._preview_cards = self._pdf_generator.get_preview_cards(
+            decklist,
+            decklist_format
+        )
         self._preview_page = 0
-        if image_urls:
+        if self._preview_cards:
             self._updatePreview()
-            self._status.set("Preview ready for {} proxies.".format(len(image_urls)))
+            self._status.set("PDF saved to {}.".format(output_file))
         else:
             self._status.set("No cards could be previewed.")
         if missing_cards:
-            self.uxShowMissingCards(missing_cards)
+            self.uxShowMissingCards(
+                missing_cards,
+                on_close=self._root.destroy if close_after_pdf_save else None
+            )
+        elif close_after_pdf_save:
+            self._root.destroy()
+            return None
+        if reset_workspace_after_pdf:
+            self._resetWorkspaceToDefaults()
         return None
 
-    def uxShowMissingCards(self, missing_cards):
+    def uxShowMissingCards(self, missing_cards, on_close=None):
         popup = tk.Toplevel(self._root)
         popup.title("Cards not found or unavailable")
         popup.geometry("560x380")
@@ -166,7 +340,7 @@ class UserInterface:
         popup.rowconfigure(1, weight=1)
         ttk.Label(
             popup,
-            text="These deck entries could not be included in the preview:",
+            text="These entries failed to fetch; uncached cards appear as placeholders:",
             wraplength=520
         ).grid(row=0, column=0, padx=12, pady=10, sticky="w")
 
@@ -181,8 +355,8 @@ class UserInterface:
                 "{}x {} ({} {})\nError: {}\n\n".format(
                     card["count"],
                     card["name"],
-                    card["set_code"],
-                    card["number"],
+                    card.get("display_set_code", card["set_code"]),
+                    card.get("display_number", card["number"]),
                     card["error"]
                 )
             )
@@ -191,6 +365,8 @@ class UserInterface:
         def close_popup():
             popup.grab_release()
             popup.destroy()
+            if on_close is not None:
+                on_close()
 
         ttk.Button(popup, text="Close", command=close_popup).grid(
             row=2,
@@ -203,21 +379,979 @@ class UserInterface:
         popup.grab_set()
         return None
 
+    def uxImportDecklist(self):
+        if self._generation_active:
+            messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing the decklist.")
+            return None
+
+        popup = tk.Toplevel(self._root)
+        popup.title("Import decklist")
+        popup.transient(self._root)
+        popup.geometry("560x440")
+        popup.columnconfigure(0, weight=1)
+        popup.rowconfigure(0, weight=1)
+        ttk.Label(
+            popup,
+            text="Paste a {} decklist below:".format(self._decklist_format.get())
+        ).grid(row=0, column=0, padx=12, pady=(12, 4), sticky="nw")
+        decklist_input = tk.Text(popup, wrap="word", undo=True)
+        decklist_input.grid(row=1, column=0, padx=12, pady=4, sticky="nsew")
+        popup.rowconfigure(1, weight=1)
+        buttons = ttk.Frame(popup)
+        buttons.grid(row=2, column=0, padx=12, pady=(8, 12), sticky="e")
+
+        def import_decklist(replace_existing):
+            if self._generation_active:
+                messagebox.showinfo(
+                    "Generation in progress",
+                    "Wait for generation to finish before changing the decklist."
+                )
+                return
+            imported = decklist_input.get("1.0", "end-1c").strip()
+            if not imported:
+                messagebox.showwarning("Empty decklist", "Paste a decklist before importing.")
+                return
+
+            existing = self._decklist.get("1.0", "end-1c").strip()
+            if replace_existing or not existing:
+                updated = imported
+            else:
+                updated = "{}\n{}".format(existing, imported)
+            self._decklist.delete("1.0", "end")
+            self._decklist.insert("1.0", updated)
+            self._collateDecklist()
+            popup.destroy()
+
+        ttk.Button(
+            buttons,
+            text="Append",
+            command=lambda: import_decklist(False)
+        ).grid(row=0, column=0, padx=4)
+        ttk.Button(
+            buttons,
+            text="Replace",
+            command=lambda: import_decklist(True)
+        ).grid(row=0, column=1, padx=4)
+        ttk.Button(buttons, text="Cancel", command=popup.destroy).grid(
+            row=0, column=2, padx=4
+        )
+        return None
+
+    def _deleteDecklistEntry(self, event):
+        line = int(self._decklist.index("@{},{}".format(event.x, event.y)).split(".")[0])
+        self._decklist.delete("{}.0".format(line), "{}.0".format(line + 1))
+        return "break"
+
+    def _onDecklistModified(self, _event=None):
+        if self._collating_decklist:
+            return None
+        if not self._decklist.edit_modified():
+            return None
+        self._decklist.edit_modified(False)
+        decklist = self._decklist.get("1.0", "end-1c").strip()
+        if (
+            decklist == self._fetched_decklist
+            and self._decklist_format.get() == self._fetched_decklist_format
+        ):
+            return None
+
+        self._markDecklistChanged(
+            "Decklist changed. Generate Preview to update it; cached images will be reused."
+        )
+        self._scheduleDecklistCollation()
+        return None
+
+    def _scheduleDecklistCollation(self):
+        if self._decklist_collate_after_id is not None:
+            self._root.after_cancel(self._decklist_collate_after_id)
+        self._decklist_collate_after_id = self._root.after(
+            600,
+            self._runScheduledDecklistCollation
+        )
+        return None
+
+    def _runScheduledDecklistCollation(self):
+        self._decklist_collate_after_id = None
+        return self._collateDecklist()
+
+    def _cancelDecklistCollation(self):
+        if self._decklist_collate_after_id is not None:
+            self._root.after_cancel(self._decklist_collate_after_id)
+            self._decklist_collate_after_id = None
+        return None
+
+    def _collateDecklist(self):
+        self._cancelDecklistCollation()
+        original = self._decklist.get("1.0", "end-1c")
+        collated = CustomCards.collate_decklist(original)
+        if collated == original:
+            return False
+
+        insert_line, insert_column = (
+            int(value) for value in self._decklist.index("insert").split(".")
+        )
+        text_through_cursor_line = self._decklist.get(
+            "1.0",
+            "{}.end".format(insert_line)
+        )
+        normalized_through_cursor_line = CustomCards.collate_decklist(
+            text_through_cursor_line
+        )
+        removed_before_cursor = (
+            text_through_cursor_line.count("\n")
+            - normalized_through_cursor_line.count("\n")
+        )
+        insert_line = max(1, insert_line - removed_before_cursor)
+        collated_lines = collated.split("\n")
+        insert_line = min(insert_line, len(collated_lines))
+        insert_column = min(
+            insert_column,
+            len(collated_lines[insert_line - 1])
+        )
+
+        self._collating_decklist = True
+        try:
+            self._decklist.edit_separator()
+            self._decklist.delete("1.0", "end")
+            self._decklist.insert("1.0", collated)
+            self._decklist.edit_modified(False)
+            self._decklist.mark_set(
+                "insert",
+                "{}.{}".format(insert_line, insert_column)
+            )
+            self._decklist.see("insert")
+            self._decklist.edit_separator()
+        finally:
+            self._collating_decklist = False
+        self._markDecklistChanged(
+            "Decklist changed. Generate Preview to update it; cached images will be reused."
+        )
+        return True
+
+    def _onDecklistFormatChanged(self, _event=None):
+        if (
+            self._decklist.get("1.0", "end-1c").strip() == self._fetched_decklist
+            and self._decklist_format.get() == self._fetched_decklist_format
+        ):
+            return None
+        self._markDecklistChanged(
+            "Decklist format changed. Generate Preview to update it; cached images will be reused."
+        )
+        return None
+
+    def _markDecklistChanged(self, status_message):
+        self._fetched_decklist = None
+        self._fetched_decklist_format = None
+        self._status.set(status_message)
+        return None
+
+    def uxAddCustomCards(self):
+        if self._generation_active:
+            messagebox.showinfo(
+                "Generation in progress",
+                "Wait for generation to finish before changing the decklist."
+            )
+            return None
+
+        if self._custom_card_popup is not None:
+            if self._custom_card_popup.winfo_exists():
+                self._custom_card_popup.lift()
+                return None
+            self._custom_card_popup = None
+
+        popup = tk.Toplevel(self._root)
+        self._custom_card_popup = popup
+        popup.title("Add custom cards")
+        popup.transient(self._root)
+        popup.resizable(False, False)
+        popup.columnconfigure(1, weight=1)
+
+        fields = ttk.Frame(popup)
+        fields.grid(row=0, column=0, padx=12, pady=12, sticky="ew")
+        fields.columnconfigure(1, weight=1)
+        name_var = tk.StringVar(master=popup)
+        set_var = tk.StringVar(master=popup)
+        number_var = tk.StringVar(master=popup)
+        image_path_var = tk.StringVar(master=popup)
+        for row, label, variable in (
+            (0, "Name:", name_var),
+            (1, "Set:", set_var),
+            (2, "Number:", number_var)
+        ):
+            ttk.Label(fields, text=label).grid(
+                row=row,
+                column=0,
+                padx=(0, 8),
+                pady=4,
+                sticky="w"
+            )
+            ttk.Entry(fields, textvariable=variable).grid(
+                row=row,
+                column=1,
+                pady=4,
+                sticky="ew"
+            )
+
+        ttk.Label(fields, text="Card image:").grid(
+            row=3,
+            column=0,
+            padx=(0, 8),
+            pady=4,
+            sticky="w"
+        )
+        ttk.Entry(fields, textvariable=image_path_var).grid(
+            row=3,
+            column=1,
+            pady=4,
+            sticky="ew"
+        )
+
+        def browse_image():
+            path = filedialog.askopenfilename(
+                parent=popup,
+                title="Select custom card image",
+                filetypes=(
+                    ("Image files", "*.png *.jpg *.jpeg *.webp *.bmp"),
+                    ("All files", "*.*")
+                )
+            )
+            if path:
+                image_path_var.set(path)
+
+        ttk.Button(fields, text="Browse...", command=browse_image).grid(
+            row=3,
+            column=2,
+            padx=(8, 0)
+        )
+
+        def close_popup():
+            self._closeCustomCardPopup(popup)
+
+        def add_card():
+            if self._generation_active:
+                messagebox.showinfo(
+                    "Generation in progress",
+                    "Wait for generation to finish before changing the decklist."
+                )
+                return
+            image_path = image_path_var.get().strip()
+            if not all((
+                name_var.get().strip(),
+                set_var.get().strip(),
+                number_var.get().strip(),
+                image_path
+            )):
+                messagebox.showwarning(
+                    "Custom card",
+                    "Enter a name, set, number, and card image."
+                )
+                return
+            image_path = os.path.abspath(image_path)
+            if not os.path.isfile(image_path):
+                messagebox.showerror(
+                    "Custom card",
+                    "The selected card image does not exist."
+                )
+                return
+            try:
+                line = CustomCards.format_custom_line(
+                    name_var.get(),
+                    set_var.get(),
+                    number_var.get(),
+                    image_path
+                )
+            except ValueError as error:
+                messagebox.showwarning("Custom card", str(error))
+                return
+            if self._appendCustomCards([line]):
+                close_popup()
+
+        def import_png_folder():
+            folder = filedialog.askdirectory(
+                parent=popup,
+                title="Select a folder of PNG card images"
+            )
+            if not folder:
+                return
+            try:
+                with os.scandir(folder) as entries:
+                    image_paths = sorted(
+                        (
+                            entry.path
+                            for entry in entries
+                            if entry.is_file()
+                            and entry.name.lower().endswith(".png")
+                        ),
+                        key=str.casefold
+                    )
+            except OSError as error:
+                messagebox.showerror("Import custom cards failed", str(error))
+                return
+            if not image_paths:
+                messagebox.showwarning(
+                    "Import custom cards",
+                    "The selected folder contains no PNG images."
+                )
+                return
+            lines = [
+                CustomCards.format_custom_path_line(image_path)
+                for image_path in image_paths
+            ]
+            if self._appendCustomCards(lines):
+                close_popup()
+
+        buttons = ttk.Frame(popup)
+        buttons.grid(row=1, column=0, padx=12, pady=(0, 12), sticky="ew")
+        ttk.Button(buttons, text="Import PNG Folder...", command=import_png_folder).grid(
+            row=0,
+            column=0,
+            padx=(0, 8)
+        )
+        ttk.Button(buttons, text="Cancel", command=close_popup).grid(
+            row=0,
+            column=1,
+            padx=(0, 8)
+        )
+        ttk.Button(buttons, text="Add Card", command=add_card).grid(
+            row=0,
+            column=2
+        )
+        popup.protocol("WM_DELETE_WINDOW", close_popup)
+        return None
+
+    def _closeCustomCardPopup(self, popup):
+        if popup is self._custom_card_popup:
+            self._custom_card_popup = None
+        popup.destroy()
+        return None
+
+    def _appendCustomCards(self, lines):
+        if self._generation_active:
+            messagebox.showinfo(
+                "Generation in progress",
+                "Wait for generation to finish before changing the decklist."
+            )
+            return False
+        if not lines:
+            return False
+        existing = self._decklist.get("1.0", "end-1c").rstrip()
+        updated = "\n".join(
+            value for value in (existing, *lines) if value
+        )
+        self._decklist.delete("1.0", "end")
+        self._decklist.insert("1.0", updated)
+        self._decklist.edit_modified(False)
+        self._markDecklistChanged(
+            "Added {} custom card{} to the decklist.".format(
+                len(lines),
+                "" if len(lines) == 1 else "s"
+            )
+        )
+        self._collateDecklist()
+        return True
+
+    def uxAddCard(self):
+        if self._generation_active:
+            messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing the decklist.")
+            return None
+
+        if self._card_search_popup is not None:
+            if self._card_search_popup.winfo_exists():
+                self._card_search_popup.lift()
+                return None
+            self._card_search_popup = None
+
+        if self._card_search_active:
+            messagebox.showinfo("Card search", "Wait for the current card search to finish.")
+            return None
+
+        if self._card_search_sets is None:
+            try:
+                self._card_search_sets = CardSearch.get_sets()
+            except Exception as error:
+                messagebox.showerror("Could not load sets", proxies.exception_message(error))
+                return None
+        if not self._card_search_sets:
+            messagebox.showerror("Could not load sets", "No searchable sets were found.")
+            return None
+
+        popup = tk.Toplevel(self._root)
+        self._card_search_popup = popup
+        popup.title("Add card")
+        popup.transient(self._root)
+        popup.geometry("900x680")
+        popup.columnconfigure(0, weight=1)
+        popup.rowconfigure(1, weight=1)
+        self._card_search_selected_cards = {}
+
+        search_bar = ttk.Frame(popup)
+        search_bar.grid(row=0, column=0, padx=12, pady=12, sticky="ew")
+        search_bar.columnconfigure(0, weight=1)
+        self._card_search_set_by_label = {}
+        set_labels = ["All sets"]
+        self._card_search_set_by_label["All sets"] = None
+        for set_record in self._card_search_sets:
+            if self._decklist_format.get() == proxies.PTCGO_FORMAT:
+                ptcgo_codes = sorted(set(set_record["ptcgo_code_by_api_id"].values()))
+                set_label_code = ", ".join(ptcgo_codes) if ptcgo_codes else "No PTCGO code"
+            else:
+                set_label_code = set_record["limitless_id"] or "No Limitless code"
+            label = "{} ({})".format(set_record["name"], set_label_code)
+            if label in self._card_search_set_by_label:
+                label_code = (
+                    set_record["limitless_id"]
+                    or ", ".join(set_record["api_set_ids"])
+                )
+                label = "{} [{}]".format(label, label_code)
+            self._card_search_set_by_label[label] = set_record
+            set_labels.append(label)
+        self._card_search_set_var = tk.StringVar(master=popup, value="All sets")
+        self._card_search_name_var = tk.StringVar(master=popup)
+        self._card_search_name_var.trace_add(
+            "write",
+            self._scheduleCardSearch
+        )
+        name_entry = ttk.Entry(
+            search_bar,
+            textvariable=self._card_search_name_var
+        )
+        name_entry.grid(row=0, column=0, padx=(0, 8), sticky="ew")
+        self._card_search_set_combo = ttk.Combobox(
+            search_bar,
+            textvariable=self._card_search_set_var,
+            values=set_labels,
+            state="readonly",
+            width=28
+        )
+        self._card_search_set_combo.grid(row=0, column=1)
+        self._card_search_set_combo.bind(
+            "<<ComboboxSelected>>",
+            self._filterCardSearchResults
+        )
+
+        results_panel = ttk.Frame(popup)
+        results_panel.grid(row=1, column=0, padx=12, pady=(0, 8), sticky="nsew")
+        results_panel.columnconfigure(0, weight=1)
+        results_panel.rowconfigure(0, weight=1)
+        results_canvas = tk.Canvas(results_panel, highlightthickness=0)
+        results_canvas.grid(row=0, column=0, sticky="nsew")
+        results_scrollbar = ttk.Scrollbar(
+            results_panel,
+            orient="vertical",
+            command=self._scrollCardSearchResults
+        )
+        results_scrollbar.grid(row=0, column=1, sticky="ns")
+        results_canvas.configure(yscrollcommand=results_scrollbar.set)
+        self._card_search_results_canvas = results_canvas
+        self._card_search_results_frame = ttk.Frame(results_canvas)
+        self._card_search_results_window = results_canvas.create_window(
+            (0, 0),
+            window=self._card_search_results_frame,
+            anchor="nw"
+        )
+        self._card_search_results_frame.bind(
+            "<Configure>",
+            lambda _event: results_canvas.configure(scrollregion=results_canvas.bbox("all"))
+        )
+        results_canvas.bind("<Configure>", self._resizeCardSearchGrid)
+
+        selected_panel = ttk.LabelFrame(popup, text="Selected cards")
+        selected_panel.grid(
+            row=2,
+            column=0,
+            padx=12,
+            pady=(0, 8),
+            sticky="ew"
+        )
+        selected_panel.columnconfigure(0, weight=1)
+        selected_panel.rowconfigure(0, weight=1)
+        self._card_search_selection_text = tk.Text(
+            selected_panel,
+            height=5,
+            wrap="word",
+            state="disabled"
+        )
+        self._card_search_selection_text.grid(
+            row=0,
+            column=0,
+            sticky="nsew"
+        )
+        selection_scrollbar = ttk.Scrollbar(
+            selected_panel,
+            orient="vertical",
+            command=self._card_search_selection_text.yview
+        )
+        selection_scrollbar.grid(row=0, column=1, sticky="ns")
+        self._card_search_selection_text.configure(
+            yscrollcommand=selection_scrollbar.set
+        )
+
+        dialog_buttons = ttk.Frame(popup)
+        dialog_buttons.grid(row=3, column=0, padx=12, pady=(0, 12), sticky="e")
+        ttk.Button(
+            dialog_buttons,
+            text="Cancel",
+            command=lambda: self._closeCardSearch(popup)
+        ).grid(row=0, column=0, padx=(0, 8))
+        self._card_search_add_button = ttk.Button(
+            dialog_buttons,
+            text="Add Cards",
+            command=lambda: self._commitCardSearchSelection(popup),
+            state="disabled"
+        )
+        self._card_search_add_button.grid(row=0, column=1)
+        popup.protocol("WM_DELETE_WINDOW", lambda: self._closeCardSearch(popup))
+        self._card_search_all_results = []
+        self._refreshCardSearchSelection()
+        name_entry.focus_set()
+        return None
+
+    def _closeCardSearch(self, popup):
+        if popup is self._card_search_popup:
+            self._card_search_popup = None
+        if self._card_search_after_id is not None:
+            self._root.after_cancel(self._card_search_after_id)
+            self._card_search_after_id = None
+        self._hideCardSearchPreview()
+        self._card_search_selected_cards = {}
+        popup.destroy()
+        return None
+
+    def _scheduleCardSearch(self, *_args):
+        if self._card_search_after_id is not None:
+            self._root.after_cancel(self._card_search_after_id)
+            self._card_search_after_id = None
+
+        if not self._card_search_name_var.get().strip():
+            self._card_search_all_results = []
+            self._renderCardSearchResults([])
+            return None
+
+        self._card_search_after_id = self._root.after(
+            350,
+            self._runScheduledCardSearch
+        )
+        return None
+
+    def _runScheduledCardSearch(self):
+        self._card_search_after_id = None
+        return self._runCardSearch()
+
+    def _runCardSearch(self):
+        if self._card_search_after_id is not None:
+            self._root.after_cancel(self._card_search_after_id)
+            self._card_search_after_id = None
+        if self._card_search_active:
+            return None
+
+        name_fragment = self._card_search_name_var.get().strip()
+        if not name_fragment:
+            return None
+
+        popup = self._card_search_popup
+        self._card_search_all_results = []
+        self._renderCardSearchResults([])
+        self._card_search_active = True
+
+        def search():
+            try:
+                results = CardSearch.search_cards(
+                    name_fragment,
+                    self._card_search_sets
+                )
+                self._card_search_results.put(
+                    (popup, name_fragment, results, None)
+                )
+            except Exception as error:
+                self._card_search_results.put(
+                    (popup, name_fragment, [], proxies.exception_message(error))
+                )
+
+        threading.Thread(target=search, daemon=True).start()
+        self._root.after(100, self._pollCardSearchResults)
+        return None
+
+    def _pollCardSearchResults(self):
+        try:
+            popup, name_fragment, results, error = (
+                self._card_search_results.get_nowait()
+            )
+        except queue.Empty:
+            self._root.after(100, self._pollCardSearchResults)
+            return None
+
+        self._card_search_active = False
+        if popup is not self._card_search_popup:
+            return None
+        current_fragment = self._card_search_name_var.get().strip()
+        if name_fragment != current_fragment:
+            if self._card_search_after_id is not None:
+                self._root.after_cancel(self._card_search_after_id)
+                self._card_search_after_id = None
+            if current_fragment:
+                self._card_search_after_id = self._root.after(
+                    0,
+                    self._runScheduledCardSearch
+                )
+            else:
+                self._card_search_all_results = []
+                self._renderCardSearchResults([])
+            return None
+        if self._card_search_after_id is not None:
+            self._root.after_cancel(self._card_search_after_id)
+            self._card_search_after_id = None
+        if error is not None:
+            self._card_search_all_results = []
+            self._renderCardSearchResults([])
+            messagebox.showerror("Card search failed", error)
+            return None
+        if not results:
+            self._card_search_all_results = []
+            self._renderCardSearchResults([])
+            return None
+
+        self._card_search_all_results = results
+        self._renderCardSearchResults(results)
+        return None
+
+    def _filterCardSearchResults(self, _event=None):
+        if self._card_search_all_results:
+            self._renderCardSearchResults(
+                self._card_search_all_results
+            )
+        return None
+
+    def _renderCardSearchResults(self, results):
+        self._hideCardSearchPreview()
+        for child in self._card_search_results_frame.winfo_children():
+            child.destroy()
+        self._card_search_photos = []
+
+        selected_set = self._card_search_set_by_label.get(
+            self._card_search_set_var.get()
+        )
+        if selected_set is None:
+            visible_results = results
+        else:
+            selected_api_ids = set(selected_set["api_set_ids"])
+            visible_results = [
+                result
+                for result in results
+                if (result["card"].get("set") or {}).get("id") in selected_api_ids
+            ]
+
+        for index, result in enumerate(visible_results):
+            card = result["card"]
+            set_record = result["set_record"]
+            photo = ImageTk.PhotoImage(
+                result["thumbnail"],
+                master=self._card_search_popup
+            )
+            self._card_search_photos.append(photo)
+            tile = tk.Label(
+                self._card_search_results_frame,
+                image=photo,
+                borderwidth=0,
+                padx=0,
+                pady=0,
+                highlightthickness=0,
+                cursor="hand2"
+            )
+            tile.bind(
+                "<Button-1>",
+                lambda _event, selected=card, record=set_record: self._selectCardForDecklist(
+                    selected,
+                    record
+                )
+            )
+            if result["preview_image"] is not None:
+                tile.bind(
+                    "<Enter>",
+                    lambda event, item=result: self._showCardSearchPreview(
+                        event,
+                        item
+                    )
+                )
+                tile.bind("<Leave>", self._hideCardSearchPreview)
+            tile.grid(row=index, column=0, padx=0, pady=0, sticky="nw")
+        self._resizeCardSearchGrid()
+        self._card_search_results_canvas.yview_moveto(0)
+        return len(visible_results)
+
+    def _resizeCardSearchGrid(self, event=None):
+        canvas_width = (
+            event.width
+            if event is not None
+            else self._card_search_results_canvas.winfo_width()
+        )
+        if event is not None:
+            self._card_search_results_canvas.itemconfigure(
+                self._card_search_results_window,
+                width=canvas_width
+            )
+        columns = max(1, canvas_width // 80)
+        for index, tile in enumerate(
+            self._card_search_results_frame.winfo_children()
+        ):
+            row, column = divmod(index, columns)
+            tile.grid_configure(row=row, column=column)
+        return None
+
+    def _scrollCardSearchResults(self, *args):
+        self._card_search_results_canvas.yview(*args)
+        return None
+
+    def _showCardSearchPreview(self, event, result):
+        image = result.get("preview_image")
+        if image is None:
+            return None
+        self._hideCardSearchPreview()
+
+        preview = tk.Toplevel(self._card_search_popup)
+        preview.overrideredirect(True)
+        photo = ImageTk.PhotoImage(image, master=preview)
+        ttk.Label(preview, image=photo).pack()
+        preview.update_idletasks()
+        x = min(
+            event.x_root + 20,
+            preview.winfo_screenwidth() - preview.winfo_reqwidth() - 8
+        )
+        y = min(
+            event.y_root + 20,
+            preview.winfo_screenheight() - preview.winfo_reqheight() - 8
+        )
+        preview.geometry("+{}+{}".format(max(0, x), max(0, y)))
+        self._card_search_hover_window = preview
+        self._card_search_hover_photo = photo
+        return None
+
+    def _hideCardSearchPreview(self, _event=None):
+        preview = self._card_search_hover_window
+        if preview is not None and preview.winfo_exists():
+            preview.destroy()
+        self._card_search_hover_window = None
+        self._card_search_hover_photo = None
+        return None
+
+    def _decklistSetCode(self, card, set_record):
+        if set_record is None:
+            return None
+        if self._decklist_format.get() == proxies.LIMITLESS_FORMAT:
+            return set_record.get("limitless_id")
+        api_set_id = (card.get("set") or {}).get("id")
+        return set_record["ptcgo_code_by_api_id"].get(api_set_id)
+
+    def _selectCardForDecklist(self, card, set_record):
+        if self._generation_active:
+            messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing the decklist.")
+            return None
+
+        set_code = self._decklistSetCode(card, set_record)
+        name = str(card.get("name", "")).strip()
+        number = str(card.get("number", "")).strip()
+        api_card_id = str(card.get("id", "")).strip()
+        if not name:
+            messagebox.showerror("Cannot add card", "The selected card is missing its name.")
+            return None
+        if (set_code is None or not number) and not api_card_id:
+            messagebox.showerror(
+                "Cannot add card",
+                "This card has no usable set code or API card ID."
+            )
+            return None
+
+        fallback_to_api_id = set_code is None or not number
+        decklist_set_code = "API" if fallback_to_api_id else set_code
+        decklist_number = api_card_id if fallback_to_api_id else number
+        line = self._formatCardDecklistLine(
+            1,
+            name,
+            decklist_set_code,
+            decklist_number
+        )
+        parsed_line = CustomCards.parse_line(line)
+        if parsed_line is None and not fallback_to_api_id and api_card_id:
+            fallback_to_api_id = True
+            decklist_set_code = "API"
+            decklist_number = api_card_id
+            line = self._formatCardDecklistLine(
+                1,
+                name,
+                decklist_set_code,
+                decklist_number
+            )
+            parsed_line = CustomCards.parse_line(line)
+        if parsed_line is None:
+            messagebox.showerror(
+                "Cannot add card",
+                "This card's name or identifier cannot be represented in the decklist."
+            )
+            return None
+        _, _, decklist_set_code, decklist_number = parsed_line
+        card_key = (decklist_set_code.casefold(), decklist_number.casefold())
+        selected = self._card_search_selected_cards.get(card_key)
+        if selected is None:
+            card_set = card.get("set") or {}
+            set_name = (
+                (set_record or {}).get("name")
+                or card_set.get("name")
+                or card_set.get("ptcgoCode")
+                or card_set.get("id")
+                or "Unknown set"
+            )
+            selected = {
+                "name": name,
+                "set_code": decklist_set_code,
+                "number": decklist_number,
+                "collector_number": number or "Unknown number",
+                "set_name": set_name,
+                "count": 0
+            }
+            self._card_search_selected_cards[card_key] = selected
+        selected["count"] += 1
+        self._refreshCardSearchSelection()
+        return None
+
+    @staticmethod
+    def _formatCardDecklistLine(count, name, set_code, number):
+        if set_code == "API":
+            return "{} {} API:{}".format(count, name, number)
+        return "{} {} {} {}".format(count, name, set_code, number)
+
+    def _refreshCardSearchSelection(self):
+        selection_lines = []
+        for selected in self._card_search_selected_cards.values():
+            set_label = (
+                "{} (API ID)".format(selected["set_name"])
+                if selected["set_code"] == "API"
+                else "{} ({})".format(selected["set_name"], selected["set_code"])
+            )
+            selection_line = "{}x {} | {} | {}".format(
+                selected["count"],
+                selected["name"],
+                set_label,
+                selected["collector_number"]
+            )
+            if selected["set_code"] == "API":
+                selection_line += " [API ID: {}]".format(selected["number"])
+            selection_lines.append(selection_line)
+
+        text = "\n".join(selection_lines) if selection_lines else "No cards selected."
+        self._card_search_selection_text.configure(state="normal")
+        self._card_search_selection_text.delete("1.0", "end")
+        self._card_search_selection_text.insert("1.0", text)
+        self._card_search_selection_text.configure(state="disabled")
+        self._card_search_add_button.config(
+            state="normal" if selection_lines else "disabled"
+        )
+
+    def _commitCardSearchSelection(self, popup):
+        if self._generation_active:
+            messagebox.showinfo(
+                "Generation in progress",
+                "Wait for generation to finish before changing the decklist."
+            )
+            return None
+
+        lines = self._decklist.get("1.0", "end-1c").splitlines()
+        for selected in self._card_search_selected_cards.values():
+            for index, line in enumerate(lines):
+                parsed = CustomCards.parse_line(line)
+                if parsed is None:
+                    continue
+                count, current_name, current_set, current_number = parsed
+                if (
+                    current_name.casefold() == selected["name"].casefold()
+                    and current_set.casefold() == selected["set_code"].casefold()
+                    and current_number.casefold() == selected["number"].casefold()
+                ):
+                    lines[index] = self._formatCardDecklistLine(
+                        count + selected["count"],
+                        current_name,
+                        current_set,
+                        current_number
+                    )
+                    break
+            else:
+                lines.append(self._formatCardDecklistLine(
+                    selected["count"],
+                    selected["name"],
+                    selected["set_code"],
+                    selected["number"]
+                ))
+
+        if self._card_search_selected_cards:
+            self._decklist.delete("1.0", "end")
+            self._decklist.insert("1.0", "\n".join(lines))
+            self._collateDecklist()
+        self._closeCardSearch(popup)
+        return None
+
     def _changePreviewPage(self, offset):
-        cols, rows = proxies.get_layout_config(proxies.LANDSCAPE_LAYOUT)
-        page_count = (len(self._preview_urls) + cols * rows - 1) // (cols * rows)
+        page_count = self._pdf_generator.get_page_count(
+            len(self._preview_cards),
+            self._pdf_options
+        )
         self._preview_page = min(max(self._preview_page + offset, 0), page_count - 1)
         self._updatePreview()
         return None
 
-    def _updatePreview(self, _event=None):
-        if not self._preview_urls:
+    def _clearPreview(self):
+        self._preview_cards = []
+        self._preview_page = 0
+        self._preview_render_cache.clear()
+        self._preview_canvas.delete("all")
+        self._page_number_var.set("1")
+        self._page_number_spinbox.config(state="disabled")
+        self._page_count_label.config(text="No preview")
+        self._previous_button.config(state="disabled")
+        self._next_button.config(state="disabled")
+        return None
+
+    def uxGeneratePreview(self):
+        if self._generation_active:
+            messagebox.showinfo(
+                "Images are being fetched",
+                "Wait for image fetching to finish before generating a preview."
+            )
             return None
 
-        cols, rows = proxies.get_layout_config(proxies.LANDSCAPE_LAYOUT)
-        cards_per_page = cols * rows
-        page_count = (len(self._preview_urls) + cards_per_page - 1) // cards_per_page
-        self._page_label.config(text="Page {} of {}".format(self._preview_page + 1, page_count))
+        decklist = self._decklist.get("1.0", "end-1c").strip()
+        if not decklist:
+            messagebox.showwarning("Empty decklist", "Paste a decklist before generating a preview.")
+            return None
+        decklist_format = self._decklist_format.get()
+        if not self._readPDFOptions():
+            return None
+
+        try:
+            self._preview_cards = self._pdf_generator.get_preview_cards(
+                decklist,
+                decklist_format
+            )
+        except ValueError as error:
+            messagebox.showwarning("Invalid decklist", str(error))
+            return None
+        self._preview_page = 0
+        self._preview_render_cache.clear()
+        self._updatePreview()
+        self._status.set(
+            "Preview generated. Uncached cards are shown as labeled placeholders."
+        )
+        return None
+
+    def _updatePreview(self, _event=None):
+        if not self._preview_cards:
+            return None
+
+        page_count = self._pdf_generator.get_page_count(
+            len(self._preview_cards),
+            self._pdf_options
+        )
+        self._preview_page = min(self._preview_page, page_count - 1)
+        self._page_number_spinbox.config(to=page_count, state="normal")
+        self._page_number_var.set(str(self._preview_page + 1))
+        self._page_count_label.config(text="of {}".format(page_count))
         self._previous_button.config(state="normal" if self._preview_page > 0 else "disabled")
         self._next_button.config(state="normal" if self._preview_page + 1 < page_count else "disabled")
 
@@ -226,51 +1360,590 @@ class UserInterface:
         if canvas_width <= 1 or canvas_height <= 1:
             return None
 
-        gap = 8
-        max_card_width = min(
-            130,
-            (canvas_width - 20 - gap * (cols - 1)) // cols,
-            ((canvas_height - 20 - gap * (rows - 1)) // rows) * 63 // 88
+        max_width = max(1, round((canvas_width - 24) * self._preview_zoom))
+        max_height = max(1, round((canvas_height - 24) * self._preview_zoom))
+        border_extension_overrides = (
+            self._pdf_generator.get_border_extension_overrides()
         )
-        card_width = max(1, max_card_width)
-        card_height = card_width * 88 // 63
-        page_image = Image.new(
-            "RGB",
-            (cols * card_width + (cols - 1) * gap, rows * card_height + (rows - 1) * gap),
-            "white"
+        cards_per_page = self._pdf_generator.get_page_layout(self._pdf_options)[2]
+        front_page_index = (
+            self._preview_page // 2
+            if self._pdf_options.card_backs
+            else self._preview_page
         )
-
-        start = self._preview_page * cards_per_page
-        page_urls = self._preview_urls[start:start + cards_per_page]
-        for index, image_url in enumerate(page_urls):
-            image = proxies.get_image(image_url).copy()
-            image = image.resize((card_width, card_height), Image.LANCZOS)
-            column = index % cols
-            row = index // cols
-            page_image.paste(
-                image,
-                (column * (card_width + gap), row * (card_height + gap))
+        start = front_page_index * cards_per_page
+        page_cards = self._preview_cards[start:start + cards_per_page]
+        cache_key = (
+            self._preview_page,
+            canvas_width,
+            canvas_height,
+            self._preview_zoom,
+            tuple(sorted(Workspace.serialize_pdf_options(self._pdf_options).items())),
+            tuple(sorted(border_extension_overrides.items())),
+            tuple(
+                (
+                    card.get("name"),
+                    card.get("set_code"),
+                    card.get("number"),
+                    card.get("image_url")
+                )
+                for card in page_cards
             )
+        )
+        page_image = self._preview_render_cache.get(cache_key)
+        if page_image is None:
+            page_image = self._pdf_generator.get_preview_image(
+                self._preview_cards,
+                self._preview_page,
+                self._pdf_options,
+                max_width,
+                max_height,
+                border_extension_overrides
+            )
+            self._preview_render_cache[cache_key] = page_image
+            while len(self._preview_render_cache) > 6:
+                self._preview_render_cache.popitem(last=False)
+        else:
+            self._preview_render_cache.move_to_end(cache_key)
 
         self._preview_photo = ImageTk.PhotoImage(page_image, master=self._preview_canvas)
         self._preview_canvas.delete("all")
+        image_x = max(0, (canvas_width - page_image.width) // 2)
+        image_y = max(0, (canvas_height - page_image.height) // 2)
         self._preview_canvas.create_image(
-            canvas_width // 2,
-            canvas_height // 2,
+            image_x,
+            image_y,
             image=self._preview_photo,
-            anchor="center"
+            anchor="nw"
+        )
+        self._preview_canvas.configure(
+            scrollregion=(
+                0,
+                0,
+                max(canvas_width, image_x + page_image.width),
+                max(canvas_height, image_y + page_image.height)
+            )
         )
         return None
 
+    def _changePreviewZoom(self, offset):
+        self._preview_zoom = min(3.0, max(0.5, self._preview_zoom + offset))
+        self._preview_zoom_label_var.set(
+            "Fit" if self._preview_zoom == 1.0 else "{}%".format(
+                round(self._preview_zoom * 100)
+            )
+        )
+        self._updatePreview()
+        return None
+
+    def _resetPreviewZoom(self):
+        self._preview_zoom = 1.0
+        self._preview_zoom_label_var.set("Fit")
+        self._updatePreview()
+        return None
+
+    def uxSelectBorderExtensions(self):
+        if self._generation_active:
+            messagebox.showinfo(
+                "Generation in progress",
+                "Wait for generation to finish before changing card corner extensions."
+            )
+            return None
+
+        decklist = self._decklist.get("1.0", "end-1c").strip()
+        decklist_format = self._decklist_format.get()
+
+        if (
+            self._border_extension_window is not None
+            and self._border_extension_window.winfo_exists()
+        ):
+            self._border_extension_window.lift()
+            return None
+
+        items = self._pdf_generator.get_border_extension_items(
+            decklist,
+            decklist_format
+        )
+        if not items:
+            messagebox.showinfo(
+                "No cards in decklist",
+                "No valid card lines were found in the current decklist."
+            )
+            return None
+
+        popup = tk.Toplevel(self._root)
+        self._border_extension_window = popup
+        popup.title("Select Cards for Corner Extension")
+        popup.geometry("560x440")
+        popup.transient(self._root)
+        popup.resizable(False, False)
+        popup.columnconfigure(0, weight=1)
+        popup.rowconfigure(2, weight=1)
+
+        ttk.Label(
+            popup,
+            text=(
+                "{} unique cards. Auto-detected square-corner cards are checked. "
+                "Check or uncheck any card; the choice applies to every copy."
+            ).format(len(items)),
+            wraplength=520
+        ).grid(row=0, column=0, padx=12, pady=10, sticky="w")
+
+        auto_flagged_only_var = tk.BooleanVar(master=popup, value=False)
+        ttk.Checkbutton(
+            popup,
+            text="Show only auto-flagged cards",
+            variable=auto_flagged_only_var,
+            command=lambda: render_card_list()
+        ).grid(row=1, column=0, padx=12, pady=(0, 8), sticky="w")
+
+        list_panel = ttk.Frame(popup)
+        list_panel.grid(row=2, column=0, padx=12, pady=(0, 8), sticky="nsew")
+        list_panel.columnconfigure(0, weight=1)
+        list_panel.rowconfigure(0, weight=1)
+        card_canvas = tk.Canvas(list_panel, highlightthickness=0)
+        card_canvas.grid(row=0, column=0, sticky="nsew")
+        scrollbar = ttk.Scrollbar(
+            list_panel,
+            orient="vertical",
+            command=card_canvas.yview
+        )
+        scrollbar.grid(row=0, column=1, sticky="ns")
+        card_canvas.configure(yscrollcommand=scrollbar.set)
+        card_list = ttk.Frame(card_canvas)
+        list_window = card_canvas.create_window(
+            (0, 0),
+            window=card_list,
+            anchor="nw"
+        )
+
+        def update_card_list_scroll_region(_event=None):
+            card_canvas.configure(scrollregion=card_canvas.bbox("all"))
+
+        def resize_card_list(event):
+            card_canvas.itemconfigure(list_window, width=event.width)
+            update_card_list_scroll_region()
+
+        card_canvas.bind("<Configure>", resize_card_list)
+        card_list.bind("<Configure>", update_card_list_scroll_region)
+
+        selection_vars = {
+            item["card_key"]: tk.BooleanVar(
+                master=popup,
+                value=item["enabled"]
+            )
+            for item in items
+        }
+        card_checkbuttons = []
+
+        def render_card_list():
+            for checkbutton in card_checkbuttons:
+                checkbutton.destroy()
+            card_checkbuttons.clear()
+            visible_items = [
+                item for item in items
+                if not auto_flagged_only_var.get() or item["detected"]
+            ]
+            for index, item in enumerate(visible_items):
+                detection_label = (
+                    " (selection saved until image fetch)"
+                    if not item["image_url"]
+                    else " (auto-detected)" if item["detected"]
+                    else ""
+                )
+                checkbutton = ttk.Checkbutton(
+                    card_list,
+                    text="{}x {} ({} {}){}".format(
+                        item["count"],
+                        item["name"],
+                        item["set_code"],
+                        item["number"],
+                        detection_label
+                    ),
+                    variable=selection_vars[item["card_key"]],
+                    state="normal"
+                )
+                checkbutton.grid(
+                    row=index,
+                    column=0,
+                    padx=8,
+                    pady=2,
+                    sticky="w"
+                )
+                card_checkbuttons.append(checkbutton)
+            update_card_list_scroll_region()
+
+        render_card_list()
+
+        popup.update_idletasks()
+        card_canvas.itemconfigure(list_window, width=card_canvas.winfo_width())
+        update_card_list_scroll_region()
+
+        def close_popup():
+            self._border_extension_window = None
+            popup.grab_release()
+            popup.destroy()
+
+        def apply_selections():
+            self._pdf_generator.set_border_extension_overrides({
+                card_key: variable.get()
+                for card_key, variable in selection_vars.items()
+            })
+            if self._preview_cards:
+                self._updatePreview()
+                self._status.set("Card corner extension selections updated.")
+            else:
+                self._status.set(
+                    "Card corner selections saved; fetch images or generate a preview to apply them."
+                )
+            close_popup()
+
+        buttons = ttk.Frame(popup)
+        buttons.grid(row=3, column=0, padx=12, pady=(0, 12), sticky="e")
+        ttk.Button(buttons, text="Apply", command=apply_selections).grid(
+            row=0, column=0, padx=(0, 6)
+        )
+        ttk.Button(buttons, text="Cancel", command=close_popup).grid(
+            row=0, column=1
+        )
+        popup.protocol("WM_DELETE_WINDOW", close_popup)
+        popup.grab_set()
+        return None
+
+    def _selectPreviewPage(self):
+        if not self._preview_cards:
+            return None
+        try:
+            page_number = int(self._page_number_var.get())
+        except ValueError:
+            return None
+        page_count = self._pdf_generator.get_page_count(
+            len(self._preview_cards),
+            self._pdf_options
+        )
+        self._preview_page = min(max(page_number - 1, 0), page_count - 1)
+        self._updatePreview()
+        return None
+
+    def _refreshApiKeyMenu(self):
+        has_api_key = proxies.has_api_key()
+        if self._api_key_menu is not None:
+            self._api_key_menu.entryconfigure(
+                0,
+                label="API key is entered." if has_api_key else "No API key entered."
+            )
+            self._api_key_menu.entryconfigure(
+                2,
+                label="Change API Key..." if has_api_key else "Enter API Key..."
+            )
+        return None
+
+    def uxSaveWorkspace(self):
+        if self._generation_active:
+            messagebox.showinfo(
+                "Generation in progress",
+                "Wait for generation to finish before saving the workspace."
+            )
+            return None
+        if self._workspace_file is None:
+            return self.uxSaveWorkspaceAs()
+        return self._writeWorkspace(self._workspace_file)
+
+    def uxSaveWorkspaceAs(self):
+        if self._generation_active:
+            messagebox.showinfo(
+                "Generation in progress",
+                "Wait for generation to finish before saving the workspace."
+            )
+            return None
+        path = filedialog.asksaveasfilename(
+            defaultextension=".txt",
+            filetypes=(("ProxyPrintGUI workspaces", "*.txt"), ("All files", "*.*"))
+        )
+        if not path:
+            return False
+        if self._writeWorkspace(path):
+            self._workspace_file = path
+            return True
+        return False
+
+    def _writeWorkspace(self, path):
+        self._collateDecklist()
+        decklist = self._decklist.get("1.0", "end-1c").strip()
+        decklist_format = self._decklist_format.get()
+        if decklist_format not in (proxies.LIMITLESS_FORMAT, proxies.PTCGO_FORMAT):
+            messagebox.showwarning("Unsupported format", "Choose a supported decklist format.")
+            return False
+        if not self._readPDFOptions():
+            return False
+
+        try:
+            manifest = {
+                "version": Workspace.WORKSPACE_VERSION,
+                "decklist": decklist,
+                "decklist_format": decklist_format,
+                "pdf_options": Workspace.serialize_pdf_options(self._pdf_options),
+                "border_extension_selections": (
+                    Workspace.serialize_border_extension_selections(
+                        self._pdf_generator.get_border_extension_selections()
+                    )
+                )
+            }
+            Workspace.write_workspace(path, manifest)
+        except (OSError, TypeError, ValueError, RuntimeError) as error:
+            messagebox.showerror("Save workspace failed", str(error))
+            return False
+        self._last_saved_workspace_state = self._captureWorkspaceState()
+        self._status.set("Workspace saved to {}.".format(path))
+        return True
+
+    def uxLoadWorkspace(self):
+        if self._generation_active:
+            messagebox.showinfo(
+                "Generation in progress",
+                "Wait for generation to finish before loading a workspace."
+            )
+            return None
+        path = filedialog.askopenfilename(
+            filetypes=(("ProxyPrintGUI workspaces", "*.txt"), ("All files", "*.*"))
+        )
+        if not path:
+            return None
+
+        try:
+            manifest = Workspace.read_workspace(path)
+            decklist_format = manifest["decklist_format"]
+            if decklist_format not in (proxies.LIMITLESS_FORMAT, proxies.PTCGO_FORMAT):
+                raise ValueError("Workspace uses an unsupported decklist format.")
+            options = Workspace.deserialize_pdf_options(manifest["pdf_options"])
+            border_extension_selections = (
+                Workspace.deserialize_border_extension_selections(
+                    manifest.get("border_extension_selections", [])
+                )
+            )
+            self._pdf_generator.get_page_layout(options)
+            if options.card_backs and (
+                not options.card_back_file
+                or not os.path.isfile(options.card_back_file)
+            ):
+                raise ValueError(
+                    "The workspace card-back image cannot be found: {}".format(
+                        options.card_back_file or ""
+                    )
+                )
+        except (OSError, TypeError, ValueError, RuntimeError, KeyError) as error:
+            messagebox.showerror("Load workspace failed", str(error))
+            return None
+
+        self._decklist.configure(state="normal")
+        self._decklist.delete("1.0", "end")
+        self._decklist.insert("1.0", manifest["decklist"])
+        self._decklist.edit_modified(False)
+        self._collateDecklist()
+        self._decklist_format.set(decklist_format)
+        self._pdf_options = options
+        self._setPDFOptionVariables()
+        self._pdf_generator.clear_border_extension_overrides()
+        self._pdf_generator.set_border_extension_overrides(
+            border_extension_selections
+        )
+        self._workspace_file = path
+        self._fetched_decklist = None
+        self._fetched_decklist_format = None
+        self._clearPreview()
+        self._last_saved_workspace_state = self._captureWorkspaceState()
+        self._status.set("Workspace loaded. Fetch images to prepare this decklist.")
+        return None
+
+    def uxNewWorkspace(self):
+        if self._generation_active:
+            messagebox.showinfo(
+                "Generation in progress",
+                "Wait for generation to finish before starting a new workspace."
+            )
+            return None
+
+        if not self._workspaceIsModifiedFromDefaults():
+            return self._resetWorkspaceToDefaults()
+
+        choice = self._promptNewWorkspaceSaveChoice()
+        if choice is None:
+            return None
+        return self._handleNewWorkspaceSaveChoice(choice)
+
+    def _workspaceIsModifiedFromDefaults(self):
+        if self._decklist.get("1.0", "end-1c").strip():
+            return True
+        if self._decklist_format.get() != proxies.LIMITLESS_FORMAT:
+            return True
+
+        try:
+            options = (
+                self._buildPDFOptionsFromControls()
+                if hasattr(self, "_paper_var")
+                else self._pdf_options
+            )
+            if Workspace.serialize_pdf_options(options) != (
+                Workspace.serialize_pdf_options(PDFOptions())
+            ):
+                return True
+        except (KeyError, StopIteration, TypeError, ValueError):
+            return True
+
+        if any(
+            item["enabled"] != item["detected"]
+            for item in self._pdf_generator.get_border_extension_items(
+                self._decklist.get("1.0", "end-1c").strip(),
+                self._decklist_format.get()
+            )
+        ):
+            return True
+        return False
+
+    def _promptNewWorkspaceSaveChoice(self):
+        return self._promptSaveChoice(
+            "New Workspace",
+            "Save changes before starting a new workspace?"
+        )
+
+    def _promptSaveChoice(self, title, prompt_text):
+        popup = tk.Toplevel(self._root)
+        popup.title(title)
+        popup.transient(self._root)
+        popup.resizable(False, False)
+        popup.columnconfigure(0, weight=1)
+        popup.columnconfigure(1, weight=1)
+        choice = {"value": None}
+
+        ttk.Label(
+            popup,
+            text=prompt_text
+        ).grid(row=0, column=0, columnspan=2, padx=16, pady=(16, 12))
+
+        buttons = (
+            ("Save Workspace", "workspace", 1, 0),
+            ("Save PDF", "pdf", 1, 1),
+            ("Save Both", "both", 2, 0),
+            ("Neither", "neither", 2, 1)
+        )
+
+        def select_choice(value):
+            choice["value"] = value
+            popup.destroy()
+
+        for label, value, row, column in buttons:
+            ttk.Button(
+                popup,
+                text=label,
+                command=lambda selected=value: select_choice(selected)
+            ).grid(row=row, column=column, padx=8, pady=5, sticky="ew")
+        ttk.Button(
+            popup,
+            text="Cancel",
+            command=popup.destroy
+        ).grid(row=3, column=0, columnspan=2, padx=8, pady=(5, 12))
+        popup.protocol("WM_DELETE_WINDOW", popup.destroy)
+        popup.grab_set()
+        self._root.wait_window(popup)
+        return choice["value"]
+
+    def _handleNewWorkspaceSaveChoice(self, choice):
+        if choice in ("workspace", "both") and not self.uxSaveWorkspace():
+            return None
+        if choice in ("pdf", "both"):
+            self._new_workspace_after_pdf = True
+            self.uxSavePDFAs()
+            if not self._generation_active:
+                self._new_workspace_after_pdf = False
+            return None
+        if choice == "neither" or choice == "workspace":
+            return self._resetWorkspaceToDefaults()
+        return None
+
+    def _resetWorkspaceToDefaults(self):
+        if self._generation_active:
+            return False
+
+        self._cancelDecklistCollation()
+        if self._card_search_popup is not None:
+            if self._card_search_popup.winfo_exists():
+                self._closeCardSearch(self._card_search_popup)
+            else:
+                self._card_search_popup = None
+        if self._custom_card_popup is not None:
+            if self._custom_card_popup.winfo_exists():
+                self._closeCustomCardPopup(self._custom_card_popup)
+            else:
+                self._custom_card_popup = None
+        if (
+            self._border_extension_window is not None
+            and self._border_extension_window.winfo_exists()
+        ):
+            self._border_extension_window.grab_release()
+            self._border_extension_window.destroy()
+        self._border_extension_window = None
+        advanced_window = getattr(self, "_advanced_options_window", None)
+        if advanced_window is not None and advanced_window.winfo_exists():
+            self._closeAdvancedPDFOptions(advanced_window)
+
+        self._decklist.configure(state="normal")
+        self._decklist.delete("1.0", "end")
+        self._decklist.insert("1.0", "")
+        self._decklist.edit_modified(False)
+        self._decklist_format.set(proxies.LIMITLESS_FORMAT)
+        self._pdf_options = PDFOptions()
+        self._setPDFOptionVariables()
+        self._pdf_generator.clear_border_extension_overrides()
+        self._workspace_file = None
+        self._new_workspace_after_pdf = False
+        self._fetched_decklist = None
+        self._fetched_decklist_format = None
+        self._preview_zoom = 1.0
+        self._preview_render_cache.clear()
+        self._preview_cards = []
+        self._preview_page = 0
+        if hasattr(self, "_preview_zoom_label_var"):
+            self._preview_zoom_label_var.set("Fit")
+        self._clearPreview()
+        self._last_saved_workspace_state = self._captureWorkspaceState()
+        self._status.set("New workspace created.")
+        return True
+
     def uxSetApiKey(self):
-        """
-        Event handler for Set API Key menu bar item.
+        """Open a dialog to set an API key for the current session."""
+        if self._generation_active:
+            messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing API settings.")
+            return None
 
-        Returns
-        -------
-        None.
+        popup = tk.Toplevel(self._root)
+        popup.title("Set Pokémon TCG API key")
+        popup.transient(self._root)
+        popup.resizable(False, False)
+        ttk.Label(
+            popup,
+            text="Enter an API key for this session:"
+        ).grid(row=0, column=0, padx=12, pady=(12, 4), sticky="w")
+        api_key = tk.StringVar(master=popup)
+        entry = ttk.Entry(popup, textvariable=api_key, show="*", width=42)
+        entry.grid(row=1, column=0, padx=12, pady=4, sticky="ew")
 
-        """
+        def save_key():
+            value = api_key.get().strip()
+            if not value:
+                messagebox.showwarning("API key", "Enter an API key before applying it.")
+                return
+            proxies.configure_api_key(value)
+            popup.destroy()
+            self._refreshApiKeyMenu()
+            messagebox.showinfo(
+                "API key",
+                "The API key is active for this session and was not saved to disk."
+            )
+
+        ttk.Button(popup, text="Apply", command=save_key).grid(
+            row=2, column=0, padx=12, pady=(8, 12), sticky="e"
+        )
+        entry.focus_set()
         return None
 
     def uxSavePDF(self):
@@ -282,10 +1955,14 @@ class UserInterface:
         None.
 
         """
-        return None
+        return self._startGeneration(self._pdf_options.output_file)
 
-    def uxSavePDFAs(self):    
+    def uxSavePDFAs(self):
         """
+        if self._generation_active:
+            messagebox.showinfo("Generation in progress", "Wait for the current PDF to finish saving.")
+            return None
+
         Event handler for Save PDF As menu bar item.
 
         Returns
@@ -293,6 +1970,27 @@ class UserInterface:
         None.
 
         """
+        output_file = filedialog.asksaveasfilename(
+            defaultextension=".pdf",
+            filetypes=(("PDF files", "*.pdf"), ("All files", "*.*"))
+        )
+        if not output_file:
+            return None
+        self._pdf_options.output_file = output_file
+        return self._startGeneration(output_file)
+
+    def uxResetPDFOptions(self):
+        if self._generation_active:
+            messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing PDF options.")
+            return None
+
+        self._pdf_options = PDFOptions()
+        if hasattr(self, "_paper_var"):
+            self._setPDFOptionVariables()
+        advanced_window = getattr(self, "_advanced_options_window", None)
+        if advanced_window is not None and advanced_window.winfo_exists():
+            self._closeAdvancedPDFOptions(advanced_window)
+        messagebox.showinfo("PDF options", "PDF options have been reset to their defaults.")
         return None
 
     ### GUI INITIALIZATION FUNCTIONS ###
@@ -308,7 +2006,748 @@ class UserInterface:
         ### ADD MENU BAR AND PANELS FOR INITiALIZATION ###
         self.uxFileMenu()
         self.uxLayout()
+        self._root.state("zoomed")
         self._root.mainloop()
+        return None
+
+    def _createPDFOptionVariables(self):
+        self._margin_var = tk.StringVar(master=self._root)
+        self._left_margin_var = tk.StringVar(master=self._root)
+        self._right_margin_var = tk.StringVar(master=self._root)
+        self._top_margin_var = tk.StringVar(master=self._root)
+        self._bottom_margin_var = tk.StringVar(master=self._root)
+        self._horizontal_spacing_var = tk.StringVar(master=self._root)
+        self._vertical_spacing_var = tk.StringVar(master=self._root)
+        self._orientation_var = tk.StringVar(master=self._root)
+        self._paper_var = tk.StringVar(master=self._root)
+        self._card_width_var = tk.StringVar(master=self._root)
+        self._card_height_var = tk.StringVar(master=self._root)
+        self._cards_per_page_var = tk.StringVar(master=self._root)
+        self._autofit_var = tk.BooleanVar(master=self._root)
+        self._print_proxy_text_var = tk.BooleanVar(master=self._root)
+        self._proxy_text_var = tk.StringVar(master=self._root)
+        self._proxy_text_bold_var = tk.BooleanVar(master=self._root)
+        self._proxy_text_italic_var = tk.BooleanVar(master=self._root)
+        self._proxy_text_color_var = tk.StringVar(master=self._root)
+        self._proxy_text_font_size_var = tk.StringVar(master=self._root)
+        self._proxy_text_justification_var = tk.StringVar(master=self._root)
+        self._saturation_var = tk.StringVar(master=self._root)
+        self._brightness_var = tk.StringVar(master=self._root)
+        self._contrast_var = tk.StringVar(master=self._root)
+        self._red_var = tk.StringVar(master=self._root)
+        self._green_var = tk.StringVar(master=self._root)
+        self._blue_var = tk.StringVar(master=self._root)
+        self._card_backs_var = tk.BooleanVar(master=self._root)
+        self._card_back_file_var = tk.StringVar(master=self._root)
+        self._card_back_flip_edge_var = tk.StringVar(master=self._root)
+        self._card_back_text_var = tk.StringVar(master=self._root)
+        self._card_back_text_bold_var = tk.BooleanVar(master=self._root)
+        self._card_back_text_italic_var = tk.BooleanVar(master=self._root)
+        self._card_back_text_color_var = tk.StringVar(master=self._root)
+        self._card_back_text_font_size_var = tk.StringVar(master=self._root)
+        self._card_back_text_justification_var = tk.StringVar(master=self._root)
+        self._setPDFOptionVariables()
+        self._page_capacity_status = tk.StringVar(master=self._root)
+        for variable in (
+            self._left_margin_var,
+            self._right_margin_var,
+            self._top_margin_var,
+            self._bottom_margin_var,
+            self._horizontal_spacing_var,
+            self._vertical_spacing_var,
+            self._orientation_var,
+            self._paper_var,
+            self._card_width_var,
+            self._card_height_var,
+            self._cards_per_page_var,
+            self._autofit_var
+        ):
+            variable.trace_add("write", self._refreshPageCapacity)
+        self._margin_var.trace_add("write", self._applyUniformMargin)
+        self._advanced_options_window = None
+        self._refreshing_page_capacity = False
+        self._syncing_autofit_values = False
+        self._main_autofit_controls = []
+        self._advanced_autofit_controls = []
+        self._refreshPageCapacity()
+
+    def _setPDFOptionVariables(self):
+        options = self._pdf_options
+        self._syncing_margin_vars = True
+        self._left_margin_var.set("{:.2f}".format(options.left_margin / inch))
+        self._right_margin_var.set("{:.2f}".format(options.right_margin / inch))
+        self._top_margin_var.set("{:.2f}".format(options.top_margin / inch))
+        self._bottom_margin_var.set("{:.2f}".format(options.bottom_margin / inch))
+        self._margin_var.set("{:.2f}".format(
+            (
+                options.left_margin + options.right_margin
+                + options.top_margin + options.bottom_margin
+            ) / (4 * inch)
+        ))
+        self._syncing_margin_vars = False
+        self._horizontal_spacing_var.set("{:.2f}".format(options.horizontal_spacing / inch))
+        self._vertical_spacing_var.set("{:.2f}".format(options.vertical_spacing / inch))
+        self._orientation_var.set(options.orientation)
+        self._paper_var.set(options.paper.name)
+        self._card_width_var.set("{:.2f}".format(options.card_width / inch))
+        self._card_height_var.set("{:.2f}".format(options.card_height / inch))
+        self._cards_per_page_var.set(str(options.cards_per_page))
+        self._autofit_var.set(options.autofit)
+        self._print_proxy_text_var.set(options.print_proxy_text)
+        self._proxy_text_var.set(options.proxy_text)
+        self._proxy_text_bold_var.set(options.proxy_text_bold)
+        self._proxy_text_italic_var.set(options.proxy_text_italic)
+        self._proxy_text_color_var.set(options.proxy_text_color)
+        self._proxy_text_font_size_var.set(str(options.proxy_text_font_size))
+        self._proxy_text_justification_var.set(
+            options.proxy_text_justification.title()
+        )
+        self._saturation_var.set(str(options.saturation))
+        self._brightness_var.set(str(options.brightness))
+        self._contrast_var.set(str(options.contrast))
+        self._red_var.set(str(options.red))
+        self._green_var.set(str(options.green))
+        self._blue_var.set(str(options.blue))
+        self._card_backs_var.set(options.card_backs)
+        self._card_back_file_var.set(
+            options.card_back_file or DEFAULT_CARD_BACK_FILE
+        )
+        self._card_back_flip_edge_var.set(options.card_back_flip_edge.title())
+        self._card_back_text_var.set(options.card_back_text)
+        self._card_back_text_bold_var.set(options.card_back_text_bold)
+        self._card_back_text_italic_var.set(options.card_back_text_italic)
+        self._card_back_text_color_var.set(options.card_back_text_color)
+        self._card_back_text_font_size_var.set(
+            str(options.card_back_text_font_size)
+        )
+        self._card_back_text_justification_var.set(
+            options.card_back_text_justification.title()
+        )
+
+    def _applyUniformMargin(self, *_args):
+        if (
+            getattr(self, "_syncing_margin_vars", False)
+            or getattr(self, "_syncing_autofit_values", False)
+        ):
+            return None
+        margin = self._margin_var.get()
+        for variable in (
+            self._left_margin_var,
+            self._right_margin_var,
+            self._top_margin_var,
+            self._bottom_margin_var
+        ):
+            variable.set(margin)
+        return None
+
+    def _refreshPageCapacity(self, *_args):
+        if getattr(self, "_refreshing_page_capacity", False):
+            return None
+        self._refreshing_page_capacity = True
+        try:
+            autofit = self._autofit_var.get()
+            self._setAutofitControlStates(autofit)
+            options = self._buildPDFOptionsFromControls()
+            columns, rows, capacity, _ = self._pdf_generator.get_page_layout(
+                options
+            )
+            cards_per_page_spinbox = getattr(
+                self,
+                "_cards_per_page_spinbox",
+                None
+            )
+            if cards_per_page_spinbox is not None:
+                cards_per_page_spinbox.configure(to=max(1, capacity))
+            if options.autofit:
+                (
+                    _,
+                    _,
+                    horizontal_spacing,
+                    vertical_spacing,
+                    left_margin,
+                    right_margin,
+                    top_margin,
+                    bottom_margin
+                ) = self._pdf_generator.get_effective_geometry(options)
+                self._syncing_autofit_values = True
+                for variable, value in (
+                    (self._cards_per_page_var, capacity),
+                    (self._horizontal_spacing_var, horizontal_spacing / inch),
+                    (self._vertical_spacing_var, vertical_spacing / inch),
+                    (self._left_margin_var, left_margin / inch),
+                    (self._right_margin_var, right_margin / inch),
+                    (self._top_margin_var, top_margin / inch),
+                    (self._bottom_margin_var, bottom_margin / inch)
+                ):
+                    formatted_value = (
+                        str(value)
+                        if variable is self._cards_per_page_var
+                        else "{:.3f}".format(value)
+                    )
+                    if variable.get() != formatted_value:
+                        variable.set(formatted_value)
+                uniform_margin = (
+                    left_margin + right_margin + top_margin + bottom_margin
+                ) / (4 * inch)
+                formatted_uniform_margin = "{:.3f}".format(uniform_margin)
+                if self._margin_var.get() != formatted_uniform_margin:
+                    self._margin_var.set(formatted_uniform_margin)
+                self._syncing_autofit_values = False
+            elif options.cards_per_page > capacity:
+                self._cards_per_page_var.set(str(capacity))
+            if options.autofit:
+                self._page_capacity_status.set(
+                    "Autofit: {} cards per page; {} x {} layout; "
+                    "card {:.2f} x {:.2f} in; margins {:.2f} x {:.2f} in; "
+                    "spacing {:.3f} x {:.3f} in.".format(
+                        capacity,
+                        columns,
+                        rows,
+                        options.card_width / inch,
+                        options.card_height / inch,
+                        left_margin / inch,
+                        top_margin / inch,
+                        horizontal_spacing / inch,
+                        vertical_spacing / inch
+                    )
+                )
+            else:
+                self._page_capacity_status.set(
+                    "Up to {} cards fit with these settings.".format(capacity)
+                )
+        except (ValueError, StopIteration) as error:
+            self._page_capacity_status.set(
+                "Unable to calculate page capacity: {}".format(error)
+            )
+        finally:
+            self._syncing_autofit_values = False
+            self._refreshing_page_capacity = False
+        return None
+
+    def _setAutofitControlStates(self, autofit):
+        state = "disabled" if autofit else "normal"
+        for control in (
+            getattr(self, "_main_autofit_controls", [])
+            + getattr(self, "_advanced_autofit_controls", [])
+        ):
+            control.configure(state=state)
+        return None
+
+    def _registerAutofitControl(self, control, advanced=False):
+        controls = (
+            self._advanced_autofit_controls
+            if advanced
+            else self._main_autofit_controls
+        )
+        controls.append(control)
+        control.configure(
+            state="disabled" if self._autofit_var.get() else "normal"
+        )
+        return control
+
+    def _buildPDFOptionsFromControls(self):
+        paper = next(
+            size.value for size in PaperSizes
+            if size.name == self._paper_var.get()
+        )
+        left_margin = float(self._left_margin_var.get()) * inch
+        right_margin = float(self._right_margin_var.get()) * inch
+        top_margin = float(self._top_margin_var.get()) * inch
+        bottom_margin = float(self._bottom_margin_var.get()) * inch
+        horizontal_spacing = float(self._horizontal_spacing_var.get()) * inch
+        vertical_spacing = float(self._vertical_spacing_var.get()) * inch
+        card_width = float(self._card_width_var.get()) * inch
+        card_height = float(self._card_height_var.get()) * inch
+        cards_per_page = int(self._cards_per_page_var.get())
+        autofit = self._autofit_var.get()
+        saturation = float(self._saturation_var.get())
+        brightness = float(self._brightness_var.get())
+        contrast = float(self._contrast_var.get())
+        red = float(self._red_var.get())
+        green = float(self._green_var.get())
+        blue = float(self._blue_var.get())
+        proxy_text_font_size = float(self._proxy_text_font_size_var.get())
+        card_back_text_font_size = float(
+            self._card_back_text_font_size_var.get()
+        )
+        proxy_text_color = self._proxy_text_color_var.get().strip()
+        card_back_text_color = self._card_back_text_color_var.get().strip()
+        proxy_text_justification = (
+            self._proxy_text_justification_var.get().lower()
+        )
+        card_back_text_justification = (
+            self._card_back_text_justification_var.get().lower()
+        )
+        card_back_flip_edge = self._card_back_flip_edge_var.get().lower()
+        card_back_file = self._card_back_file_var.get().strip() or None
+
+        numeric_values = (
+            left_margin,
+            right_margin,
+            top_margin,
+            bottom_margin,
+            horizontal_spacing,
+            vertical_spacing,
+            card_width,
+            card_height,
+            saturation,
+            brightness,
+            contrast,
+            red,
+            green,
+            blue,
+            proxy_text_font_size,
+            card_back_text_font_size
+        )
+        if not all(math.isfinite(value) for value in numeric_values):
+            raise ValueError("PDF option values must be finite numbers.")
+        if not autofit:
+            if any(value < 0 for value in (
+                left_margin,
+                right_margin,
+                top_margin,
+                bottom_margin
+            )):
+                raise ValueError("Page margins cannot be negative.")
+            if horizontal_spacing < 0 or vertical_spacing < 0:
+                raise ValueError("Card spacing cannot be negative.")
+        if card_width <= 0 or card_height <= 0:
+            raise ValueError("Card width and height must be greater than zero.")
+        if cards_per_page < 1:
+            raise ValueError("Cards per page must be at least one.")
+        if any(value < 0 or value > 3 for value in (saturation, brightness, contrast)):
+            raise ValueError("Saturation, brightness, and contrast must be between 0 and 3.")
+        if any(value < 0 or value > 3 for value in (red, green, blue)):
+            raise ValueError("Red, green, and blue values must be between 0 and 3.")
+        if any(
+            not 1 <= value <= 72
+            for value in (proxy_text_font_size, card_back_text_font_size)
+        ):
+            raise ValueError("Identifier font sizes must be between 1 and 72 points.")
+        if any(
+            not re.fullmatch(r"#[0-9A-Fa-f]{6}", color)
+            for color in (proxy_text_color, card_back_text_color)
+        ):
+            raise ValueError("Identifier colors must use #RRGGBB format.")
+        if any(
+            alignment not in ("left", "center", "right")
+            for alignment in (
+                proxy_text_justification,
+                card_back_text_justification
+            )
+        ):
+            raise ValueError("Identifier justification must be left, center, or right.")
+        if card_back_flip_edge not in ("long", "short"):
+            raise ValueError("Card backs must flip on the long or short edge.")
+        if self._card_backs_var.get() and (
+            not card_back_file or not os.path.isfile(card_back_file)
+        ):
+            raise ValueError(
+                "Choose an existing card-back image or turn off card backs."
+            )
+
+        return PDFOptions(
+            output_file=self._pdf_options.output_file,
+            cards_per_page=cards_per_page,
+            paper=paper,
+            left_margin=left_margin,
+            right_margin=right_margin,
+            top_margin=top_margin,
+            bottom_margin=bottom_margin,
+            horizontal_spacing=horizontal_spacing,
+            vertical_spacing=vertical_spacing,
+            card_width=card_width,
+            card_height=card_height,
+            orientation=self._orientation_var.get(),
+            saturation=saturation,
+            brightness=brightness,
+            contrast=contrast,
+            red=red,
+            green=green,
+            blue=blue,
+            cardBacks=self._card_backs_var.get(),
+            cardBackText=self._card_back_text_var.get().strip(),
+            card_back_text_bold=self._card_back_text_bold_var.get(),
+            card_back_text_italic=self._card_back_text_italic_var.get(),
+            card_back_text_color=card_back_text_color,
+            card_back_text_font_size=card_back_text_font_size,
+            card_back_text_justification=card_back_text_justification,
+            proxyText=self._proxy_text_var.get().strip(),
+            proxy_text_bold=self._proxy_text_bold_var.get(),
+            proxy_text_italic=self._proxy_text_italic_var.get(),
+            proxy_text_color=proxy_text_color,
+            proxy_text_font_size=proxy_text_font_size,
+            proxy_text_justification=proxy_text_justification,
+            TargetDPI=self._pdf_options.target_dpi,
+            print_proxy_text=self._print_proxy_text_var.get(),
+            card_back_file=card_back_file,
+            card_back_flip_edge=card_back_flip_edge,
+            autofit=autofit
+        )
+
+    def _readPDFOptions(self):
+        try:
+            options = self._buildPDFOptionsFromControls()
+            _, _, cards_per_page, _ = self._pdf_generator.get_page_layout(options)
+            if cards_per_page != options.cards_per_page:
+                options.cards_per_page = cards_per_page
+                self._cards_per_page_var.set(str(cards_per_page))
+            self._pdf_options = options
+            return True
+        except (ValueError, StopIteration) as error:
+            messagebox.showerror("Invalid PDF options", str(error))
+            return False
+
+    def uxAdvancedPDFOptions(self):
+        if self._generation_active:
+            messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing PDF options.")
+            return None
+
+        if self._advanced_options_window is not None:
+            if self._advanced_options_window.winfo_exists():
+                self._advanced_options_window.lift()
+                return None
+            self._advanced_options_window = None
+
+        popup = tk.Toplevel(self._root)
+        self._advanced_options_window = popup
+        self._advanced_autofit_controls = []
+        popup.title("Advanced PDF Options")
+        popup.transient(self._root)
+        popup.resizable(False, False)
+        popup.columnconfigure(1, weight=1)
+
+        proxy_identifier_toggle = ttk.Checkbutton(
+            popup,
+            text="Print proxy identifier",
+            variable=self._print_proxy_text_var,
+            command=lambda: self._setIdentifierControlsVisible(
+                self._print_proxy_text_var.get(),
+                self._proxy_text_entry,
+                self._proxy_text_style_panel
+            )
+        )
+        self._proxy_identifier_toggle = proxy_identifier_toggle
+        proxy_identifier_toggle.grid(
+            row=0, column=0, padx=12, pady=(12, 4), sticky="w"
+        )
+        self._proxy_text_entry = ttk.Entry(
+            popup,
+            textvariable=self._proxy_text_var,
+            width=36
+        )
+        self._proxy_text_entry.grid(
+            row=0, column=1, padx=12, pady=(12, 4), sticky="ew"
+        )
+        self._proxy_text_style_panel = self._createIdentifierStyleControls(
+            popup,
+            1,
+            "Proxy identifier style",
+            self._proxy_text_bold_var,
+            self._proxy_text_italic_var,
+            self._proxy_text_font_size_var,
+            self._proxy_text_color_var,
+            self._proxy_text_justification_var
+        )
+
+        ttk.Label(popup, text="Card width (in):").grid(
+            row=2, column=0, padx=12, pady=4, sticky="w"
+        )
+        self._card_width_spinbox = ttk.Spinbox(
+            popup, from_=0.25, to=5, increment=0.05, textvariable=self._card_width_var, width=10
+        )
+        self._card_width_spinbox.grid(
+            row=2, column=1, padx=12, pady=4, sticky="w"
+        )
+        ttk.Label(popup, text="Card height (in):").grid(
+            row=3, column=0, padx=12, pady=4, sticky="w"
+        )
+        self._card_height_spinbox = ttk.Spinbox(
+            popup, from_=0.25, to=7, increment=0.05, textvariable=self._card_height_var, width=10
+        )
+        self._card_height_spinbox.grid(
+            row=3, column=1, padx=12, pady=4, sticky="w"
+        )
+        ttk.Label(popup, text="Cards per page:").grid(
+            row=4, column=0, padx=12, pady=4, sticky="w"
+        )
+        self._cards_per_page_spinbox = self._registerAutofitControl(
+            ttk.Spinbox(
+            popup,
+            from_=1,
+            to=36,
+            increment=1,
+            textvariable=self._cards_per_page_var,
+            width=10
+            ),
+            advanced=True
+        )
+        self._cards_per_page_spinbox.grid(
+            row=4, column=1, padx=12, pady=4, sticky="w"
+        )
+
+        margin_panel = ttk.LabelFrame(popup, text="Individual margins (in)")
+        margin_panel.grid(row=5, column=0, columnspan=2, padx=12, pady=8, sticky="ew")
+        for index, (label, variable) in enumerate((
+            ("Left", self._left_margin_var),
+            ("Right", self._right_margin_var),
+            ("Top", self._top_margin_var),
+            ("Bottom", self._bottom_margin_var)
+        )):
+            row, column = divmod(index, 2)
+            ttk.Label(margin_panel, text="{}:".format(label)).grid(
+                row=row, column=column * 2, padx=8, pady=4, sticky="w"
+            )
+            margin_spinbox = self._registerAutofitControl(ttk.Spinbox(
+                margin_panel,
+                from_=0,
+                to=3,
+                increment=0.05,
+                textvariable=variable,
+                width=8
+            ), advanced=True)
+            margin_spinbox.grid(
+                row=row,
+                column=column * 2 + 1,
+                padx=8,
+                pady=4,
+                sticky="w"
+            )
+
+        color_panel = ttk.LabelFrame(popup, text="Color correction")
+        color_panel.grid(row=6, column=0, columnspan=2, padx=12, pady=8, sticky="ew")
+        color_fields = (
+            ("Saturation", self._saturation_var),
+            ("Brightness", self._brightness_var),
+            ("Contrast", self._contrast_var),
+            ("Red", self._red_var),
+            ("Green", self._green_var),
+            ("Blue", self._blue_var)
+        )
+        for index, (label, variable) in enumerate(color_fields):
+            row, column = divmod(index, 2)
+            ttk.Label(color_panel, text="{}:".format(label)).grid(
+                row=row, column=column * 2, padx=8, pady=4, sticky="w"
+            )
+            ttk.Spinbox(
+                color_panel,
+                from_=0,
+                to=3,
+                increment=0.05,
+                textvariable=variable,
+                width=8
+            ).grid(row=row, column=column * 2 + 1, padx=8, pady=4, sticky="w")
+
+        card_backs_toggle = ttk.Checkbutton(
+            popup,
+            text="Print card backs",
+            variable=self._card_backs_var,
+            command=lambda: self._setIdentifierControlsVisible(
+                self._card_backs_var.get(),
+                self._card_back_file_bar,
+                self._card_back_flip_label,
+                self._card_back_flip_combobox,
+                self._card_back_text_label,
+                self._card_back_text_entry,
+                self._card_back_text_style_panel
+            )
+        )
+        self._card_backs_toggle = card_backs_toggle
+        card_backs_toggle.grid(row=7, column=0, padx=12, pady=4, sticky="w")
+        self._card_back_file_bar = ttk.Frame(popup)
+        self._card_back_file_bar.grid(row=7, column=1, padx=12, pady=4, sticky="ew")
+        ttk.Entry(
+            self._card_back_file_bar,
+            textvariable=self._card_back_file_var
+        ).grid(
+            row=0, column=0, sticky="ew"
+        )
+        self._card_back_file_bar.columnconfigure(0, weight=1)
+        ttk.Button(
+            self._card_back_file_bar,
+            text="Browse...",
+            command=self.uxSelectCardBack
+        ).grid(row=0, column=1, padx=(6, 0))
+        self._card_back_flip_label = ttk.Label(
+            popup,
+            text="Flip edge:"
+        )
+        self._card_back_flip_label.grid(
+            row=8, column=0, padx=12, pady=4, sticky="w"
+        )
+        self._card_back_flip_combobox = ttk.Combobox(
+            popup,
+            textvariable=self._card_back_flip_edge_var,
+            values=("Long edge", "Short edge"),
+            state="readonly",
+            width=14
+        )
+        self._card_back_flip_combobox.grid(
+            row=8, column=1, padx=12, pady=4, sticky="w"
+        )
+        self._card_back_text_label = ttk.Label(
+            popup,
+            text="Card-back identifier:"
+        )
+        self._card_back_text_label.grid(
+            row=9, column=0, padx=12, pady=4, sticky="w"
+        )
+        self._card_back_text_entry = ttk.Entry(
+            popup,
+            textvariable=self._card_back_text_var,
+            width=36
+        )
+        self._card_back_text_entry.grid(
+            row=9, column=1, padx=12, pady=4, sticky="ew"
+        )
+        self._card_back_text_style_panel = self._createIdentifierStyleControls(
+            popup,
+            10,
+            "Card-back identifier style",
+            self._card_back_text_bold_var,
+            self._card_back_text_italic_var,
+            self._card_back_text_font_size_var,
+            self._card_back_text_color_var,
+            self._card_back_text_justification_var
+        )
+        self._setIdentifierControlsVisible(
+            self._print_proxy_text_var.get(),
+            self._proxy_text_entry,
+            self._proxy_text_style_panel
+        )
+        self._setIdentifierControlsVisible(
+            self._card_backs_var.get(),
+            self._card_back_file_bar,
+            self._card_back_flip_label,
+            self._card_back_flip_combobox,
+            self._card_back_text_label,
+            self._card_back_text_entry,
+            self._card_back_text_style_panel
+        )
+
+        buttons = ttk.Frame(popup)
+        buttons.grid(row=11, column=0, columnspan=2, padx=12, pady=(8, 12), sticky="e")
+        ttk.Button(
+            buttons,
+            text="Apply",
+            command=lambda: self._applyAdvancedPDFOptions(popup)
+        ).grid(row=0, column=0, padx=4)
+        ttk.Button(
+            buttons,
+            text="Cancel",
+            command=lambda: self._closeAdvancedPDFOptions(popup)
+        ).grid(row=0, column=1, padx=4)
+        popup.protocol("WM_DELETE_WINDOW", lambda: self._closeAdvancedPDFOptions(popup))
+        self._refreshPageCapacity()
+        return None
+
+    def _createIdentifierStyleControls(
+        self,
+        parent,
+        row,
+        title,
+        bold_variable,
+        italic_variable,
+        font_size_variable,
+        color_variable,
+        justification_variable
+    ):
+        panel = ttk.LabelFrame(parent, text=title)
+        panel.grid(
+            row=row,
+            column=0,
+            columnspan=2,
+            padx=12,
+            pady=4,
+            sticky="ew"
+        )
+        ttk.Checkbutton(
+            panel,
+            text="Bold",
+            variable=bold_variable
+        ).grid(row=0, column=0, padx=6, pady=3, sticky="w")
+        ttk.Checkbutton(
+            panel,
+            text="Italic",
+            variable=italic_variable
+        ).grid(row=0, column=1, padx=6, pady=3, sticky="w")
+        ttk.Label(panel, text="Max size (pt):").grid(
+            row=0, column=2, padx=(8, 2), pady=3, sticky="e"
+        )
+        ttk.Spinbox(
+            panel,
+            from_=1,
+            to=72,
+            increment=1,
+            textvariable=font_size_variable,
+            width=5
+        ).grid(row=0, column=3, padx=4, pady=3, sticky="w")
+        ttk.Label(panel, text="Align:").grid(
+            row=0, column=4, padx=(8, 2), pady=3, sticky="e"
+        )
+        ttk.Combobox(
+            panel,
+            textvariable=justification_variable,
+            values=("Left", "Center", "Right"),
+            state="readonly",
+            width=8
+        ).grid(row=0, column=5, padx=4, pady=3, sticky="w")
+        ttk.Label(panel, text="Color:").grid(
+            row=1, column=0, padx=6, pady=3, sticky="w"
+        )
+        ttk.Entry(
+            panel,
+            textvariable=color_variable,
+            width=10
+        ).grid(row=1, column=1, padx=6, pady=3, sticky="w")
+        ttk.Button(
+            panel,
+            text="Choose...",
+            command=lambda: self._chooseIdentifierColor(color_variable)
+        ).grid(row=1, column=2, columnspan=2, padx=4, pady=3, sticky="w")
+        return panel
+
+    @staticmethod
+    def _setIdentifierControlsVisible(visible, *widgets):
+        for widget in widgets:
+            if visible:
+                widget.grid()
+            else:
+                widget.grid_remove()
+        return None
+
+    def _chooseIdentifierColor(self, variable):
+        initial_color = variable.get().strip()
+        if not re.fullmatch(r"#[0-9A-Fa-f]{6}", initial_color):
+            initial_color = "#000000"
+        _, selected_color = colorchooser.askcolor(
+            color=initial_color,
+            parent=self._advanced_options_window
+        )
+        if selected_color:
+            variable.set(selected_color.upper())
+        return None
+
+    def _applyAdvancedPDFOptions(self, popup):
+        if self._readPDFOptions():
+            self._closeAdvancedPDFOptions(popup)
+            self._updatePreview()
+        return None
+
+    def _closeAdvancedPDFOptions(self, popup):
+        if popup is self._advanced_options_window:
+            self._advanced_options_window = None
+        popup.destroy()
+        self._advanced_autofit_controls = []
+        return None
+
+    def uxSelectCardBack(self):
+        path = filedialog.askopenfilename(
+            title="Select card-back image",
+            filetypes=(("Image files", "*.png *.jpg *.jpeg *.bmp"), ("All files", "*.*"))
+        )
+        if path:
+            self._card_back_file_var.set(path)
         return None
 
     def uxLayout(self):
@@ -320,37 +2759,99 @@ class UserInterface:
         None.
 
         """
-        ## Configures column setup
-        self._root.geometry("1040x760")
-        self._root.minsize(860, 620)
+        self._root.geometry("1180x820")
+        self._root.minsize(1040, 720)
         self._root.title("ProxyPrintGUI")
         self._root.update()
         self._root.protocol("WM_DELETE_WINDOW",lambda: self.onClose(self._root))
-        self._root.columnconfigure(0, weight=1, minsize=350)
-        self._root.columnconfigure(1, weight=2, minsize=450)
-        self._root.rowconfigure(0, weight=1)
+        self._root.columnconfigure(0, weight=1, minsize=460)
+        self._root.columnconfigure(1, weight=2, minsize=520)
+        self._root.rowconfigure(0, weight=2)
+        self._root.rowconfigure(1, weight=3)
+        self._createPDFOptionVariables()
 
-        decklist_panel = ttk.LabelFrame(self._root, text="Decklist")
-        decklist_panel.grid(row=0, column=0, padx=10, pady=10, sticky="nsew")
+        decklist_panel = ttk.LabelFrame(
+            self._root,
+            text="Decklist (double-click a line to delete it)"
+        )
+        decklist_panel.grid(row=0, column=0, padx=10, pady=(10, 5), sticky="nsew")
         decklist_panel.columnconfigure(0, weight=1)
-        decklist_panel.rowconfigure(0, weight=1)
-
-        self._decklist = tk.Text(decklist_panel, wrap="word", undo=True)
+        decklist_panel.rowconfigure(0, weight=0)
         decklist_panel.rowconfigure(1, weight=1)
 
         format_bar = ttk.Frame(decklist_panel)
         format_bar.grid(row=0, column=0, columnspan=2, padx=8, pady=(8, 0), sticky="ew")
-        ttk.Label(format_bar, text="Decklist format:").grid(row=0, column=0, padx=(0, 8))
-        self._decklist_format = tk.StringVar(value="Limitless")
-        ttk.Combobox(
-            format_bar,
+        format_bar.columnconfigure(0, weight=1)
+        format_bar.columnconfigure(1, weight=1)
+        format_bar.columnconfigure(2, weight=1)
+        format_selector = ttk.Frame(format_bar)
+        format_selector.grid(row=0, column=0, columnspan=3, sticky="ew")
+        format_selector.columnconfigure(1, weight=1)
+        ttk.Label(format_selector, text="Format:").grid(
+            row=0,
+            column=0,
+            padx=(0, 5)
+        )
+        self._decklist_format = tk.StringVar(value=proxies.LIMITLESS_FORMAT)
+        self._decklist_format_combobox = ttk.Combobox(
+            format_selector,
             textvariable=self._decklist_format,
-            values=("Limitless",),
+            values=(proxies.LIMITLESS_FORMAT, proxies.PTCGO_FORMAT),
             state="readonly",
             width=16
-        ).grid(row=0, column=1, sticky="w")
+        )
+        self._decklist_format_combobox.grid(
+            row=0,
+            column=1,
+            padx=(0, 0),
+            sticky="ew"
+        )
+        self._decklist_format_combobox.bind(
+            "<<ComboboxSelected>>",
+            self._onDecklistFormatChanged
+        )
+        self._import_decklist_button = ttk.Button(
+            format_bar,
+            text="Import Decklist",
+            command=self.uxImportDecklist
+        )
+        self._import_decklist_button.grid(
+            row=1,
+            column=0,
+            padx=(0, 3),
+            pady=(4, 0),
+            sticky="ew"
+        )
+        self._add_card_button = ttk.Button(
+            format_bar,
+            text="Add Card",
+            command=self.uxAddCard
+        )
+        self._add_card_button.grid(
+            row=1,
+            column=1,
+            padx=(3, 0),
+            pady=(4, 0),
+            sticky="ew"
+        )
+        self._add_custom_cards_button = ttk.Button(
+            format_bar,
+            text="Add Custom Cards",
+            command=self.uxAddCustomCards
+        )
+        self._add_custom_cards_button.grid(
+            row=1,
+            column=2,
+            padx=(3, 0),
+            pady=(4, 0),
+            sticky="ew"
+        )
 
+        self._decklist = tk.Text(decklist_panel, wrap="word", undo=True, height=10)
         self._decklist.grid(row=1, column=0, padx=(8, 0), pady=8, sticky="nsew")
+        self._decklist.bind("<Double-Button-1>", self._deleteDecklistEntry)
+        self._decklist.bind("<<Modified>>", self._onDecklistModified)
+        self._decklist.edit_modified(False)
         decklist_scrollbar = ttk.Scrollbar(
             decklist_panel,
             orient="vertical",
@@ -359,30 +2860,186 @@ class UserInterface:
         decklist_scrollbar.grid(row=1, column=1, padx=(0, 8), pady=8, sticky="ns")
         self._decklist.configure(yscrollcommand=decklist_scrollbar.set)
 
-        self._generate_button = ttk.Button(
+        self._fetch_images_button = ttk.Button(
             decklist_panel,
-            text="Generate Proxies",
-            command=self.uxGenerateProxies
+            text="Fetch Images",
+            command=self.uxFetchImages
         )
-        self._generate_button.grid(row=2, column=0, columnspan=2, padx=8, pady=(0, 8), sticky="ew")
+        self._fetch_images_button.grid(
+            row=2,
+            column=0,
+            columnspan=2,
+            padx=8,
+            pady=(0, 8),
+            sticky="ew"
+        )
         self._status = tk.StringVar(value="Paste a decklist to get started.")
+        self._generation_progress_bar = ttk.Progressbar(
+            decklist_panel,
+            mode="determinate",
+            maximum=1
+        )
+        self._generation_progress_bar.grid(
+            row=3,
+            column=0,
+            columnspan=2,
+            padx=8,
+            pady=(0, 4),
+            sticky="ew"
+        )
+        self._generation_progress_bar.grid_remove()
         ttk.Label(
             decklist_panel,
             textvariable=self._status,
-            wraplength=320,
+            wraplength=420,
             justify="left"
-        ).grid(row=3, column=0, columnspan=2, padx=8, pady=(0, 8), sticky="w")
+        ).grid(row=4, column=0, columnspan=2, padx=8, pady=(0, 8), sticky="w")
+
+        options_panel = ttk.LabelFrame(self._root, text="PDF Options")
+        options_panel.grid(row=1, column=0, padx=10, pady=(5, 10), sticky="nsew")
+        options_panel.columnconfigure(1, weight=1)
+
+        ttk.Checkbutton(
+            options_panel,
+            text="Autofit",
+            variable=self._autofit_var
+        ).grid(row=0, column=0, padx=8, pady=(8, 4), sticky="w")
+        ttk.Button(
+            options_panel,
+            text="Advanced Options...",
+            command=self.uxAdvancedPDFOptions,
+            width=20
+        ).grid(
+            row=0,
+            column=1,
+            padx=8,
+            pady=(8, 4),
+            sticky="e"
+        )
+
+        ttk.Label(options_panel, text="Set all margins to (in):").grid(
+            row=1, column=0, padx=8, pady=4, sticky="w"
+        )
+        self._margin_entry = self._registerAutofitControl(ttk.Spinbox(
+            options_panel,
+            from_=0,
+            to=3,
+            increment=0.05,
+            textvariable=self._margin_var,
+            width=8
+        ))
+        self._margin_entry.grid(row=1, column=1, padx=8, pady=4, sticky="w")
+
+        ttk.Label(options_panel, text="Horizontal spacing (in):").grid(
+            row=2, column=0, padx=8, pady=4, sticky="w"
+        )
+        self._horizontal_spacing_spinbox = self._registerAutofitControl(ttk.Spinbox(
+            options_panel,
+            from_=0,
+            to=2,
+            increment=0.05,
+            textvariable=self._horizontal_spacing_var,
+            width=8
+        ))
+        self._horizontal_spacing_spinbox.grid(
+            row=2, column=1, padx=8, pady=4, sticky="w"
+        )
+
+        ttk.Label(options_panel, text="Vertical spacing (in):").grid(
+            row=3, column=0, padx=8, pady=4, sticky="w"
+        )
+        self._vertical_spacing_spinbox = self._registerAutofitControl(ttk.Spinbox(
+            options_panel,
+            from_=0,
+            to=2,
+            increment=0.05,
+            textvariable=self._vertical_spacing_var,
+            width=8
+        ))
+        self._vertical_spacing_spinbox.grid(
+            row=3, column=1, padx=8, pady=4, sticky="w"
+        )
+
+        orientation_bar = ttk.Frame(options_panel)
+        orientation_bar.grid(row=4, column=0, columnspan=2, padx=8, pady=4, sticky="w")
+        ttk.Label(orientation_bar, text="Orientation:").grid(row=0, column=0, padx=(0, 8))
+        for column, orientation in enumerate(("Portrait", "Landscape"), start=1):
+            ttk.Radiobutton(
+                orientation_bar,
+                text=orientation,
+                value=orientation.lower(),
+                variable=self._orientation_var
+            ).grid(row=0, column=column, padx=(0, 8))
+
+        ttk.Label(options_panel, text="Paper size:").grid(
+            row=5, column=0, padx=8, pady=4, sticky="w"
+        )
+        ttk.Combobox(
+            options_panel,
+            textvariable=self._paper_var,
+            values=tuple(size.name for size in PaperSizes),
+            state="readonly",
+            width=16
+        ).grid(row=5, column=1, padx=8, pady=4, sticky="w")
+        ttk.Label(
+            options_panel,
+            textvariable=self._page_capacity_status,
+            wraplength=420
+        ).grid(row=6, column=0, columnspan=2, padx=8, pady=(4, 0), sticky="w")
 
         preview_panel = ttk.LabelFrame(self._root, text="Proxy preview")
-        preview_panel.grid(row=0, column=1, padx=(0, 10), pady=10, sticky="nsew")
+        preview_panel.grid(
+            row=0,
+            column=1,
+            rowspan=2,
+            padx=(0, 10),
+            pady=10,
+            sticky="nsew"
+        )
         preview_panel.columnconfigure(0, weight=1)
-        preview_panel.rowconfigure(0, weight=1)
-        self._preview_canvas = tk.Canvas(preview_panel, background="#dddddd", highlightthickness=0)
-        self._preview_canvas.grid(row=0, column=0, padx=8, pady=8, sticky="nsew")
+        preview_panel.rowconfigure(1, weight=1)
+        self._generate_preview_button = ttk.Button(
+            preview_panel,
+            text="Generate Preview",
+            command=self.uxGeneratePreview
+        )
+        self._generate_preview_button.grid(
+            row=0,
+            column=0,
+            padx=8,
+            pady=(8, 0),
+            sticky="ew"
+        )
+        preview_view = ttk.Frame(preview_panel)
+        preview_view.grid(row=1, column=0, padx=8, pady=8, sticky="nsew")
+        preview_view.columnconfigure(0, weight=1)
+        preview_view.rowconfigure(0, weight=1)
+        self._preview_canvas = tk.Canvas(
+            preview_view,
+            background="#dddddd",
+            highlightthickness=0
+        )
+        vertical_scrollbar = ttk.Scrollbar(
+            preview_view,
+            orient="vertical",
+            command=self._preview_canvas.yview
+        )
+        horizontal_scrollbar = ttk.Scrollbar(
+            preview_view,
+            orient="horizontal",
+            command=self._preview_canvas.xview
+        )
+        self._preview_canvas.configure(
+            xscrollcommand=horizontal_scrollbar.set,
+            yscrollcommand=vertical_scrollbar.set
+        )
+        self._preview_canvas.grid(row=0, column=0, sticky="nsew")
+        vertical_scrollbar.grid(row=0, column=1, sticky="ns")
+        horizontal_scrollbar.grid(row=1, column=0, sticky="ew")
         self._preview_canvas.bind("<Configure>", self._updatePreview)
 
         navigation = ttk.Frame(preview_panel)
-        navigation.grid(row=1, column=0, pady=(0, 8))
+        navigation.grid(row=2, column=0, pady=(0, 8))
         self._previous_button = ttk.Button(
             navigation,
             text="Previous",
@@ -390,16 +3047,57 @@ class UserInterface:
             state="disabled"
         )
         self._previous_button.grid(row=0, column=0, padx=5)
-        self._page_label = ttk.Label(navigation, text="No preview")
-        self._page_label.grid(row=0, column=1, padx=5)
+        ttk.Label(navigation, text="Page").grid(row=0, column=1, padx=(5, 2))
+        self._page_number_var = tk.StringVar(master=self._root, value="1")
+        self._page_number_spinbox = ttk.Spinbox(
+            navigation,
+            from_=1,
+            to=1,
+            textvariable=self._page_number_var,
+            command=self._selectPreviewPage,
+            width=5,
+            state="disabled"
+        )
+        self._page_number_spinbox.grid(row=0, column=2, padx=2)
+        self._page_number_spinbox.bind("<Return>", lambda _event: self._selectPreviewPage())
+        self._page_number_spinbox.bind("<FocusOut>", lambda _event: self._selectPreviewPage())
+        self._page_count_label = ttk.Label(navigation, text="No preview")
+        self._page_count_label.grid(row=0, column=3, padx=2)
         self._next_button = ttk.Button(
             navigation,
             text="Next",
             command=lambda: self._changePreviewPage(1),
             state="disabled"
         )
-        self._next_button.grid(row=0, column=2, padx=5)
+        self._next_button.grid(row=0, column=4, padx=5)
 
+        zoom_controls = ttk.Frame(preview_panel)
+        zoom_controls.grid(row=3, column=0, pady=(0, 8))
+        self._preview_zoom_label_var = tk.StringVar(master=self._root, value="Fit")
+        ttk.Button(
+            zoom_controls,
+            text="-",
+            command=lambda: self._changePreviewZoom(-0.25)
+        ).grid(row=0, column=0, padx=3)
+        ttk.Label(
+            zoom_controls,
+            textvariable=self._preview_zoom_label_var,
+            width=6,
+            anchor="center"
+        ).grid(row=0, column=1, padx=3)
+        ttk.Button(
+            zoom_controls,
+            text="+",
+            command=lambda: self._changePreviewZoom(0.25)
+        ).grid(row=0, column=2, padx=3)
+        ttk.Button(
+            zoom_controls,
+            text="Fit",
+            command=self._resetPreviewZoom
+        ).grid(row=0, column=3, padx=3)
+
+        self._refreshPageCapacity()
+        self._last_saved_workspace_state = self._captureWorkspaceState()
         return None
 
     def uxFileMenu(self):
@@ -412,21 +3110,62 @@ class UserInterface:
         None.
 
         """
-    
+
         self._menuBar = tk.Menu(self._root)
 
         # Create file menu bar
         self._fileMenu = tk.Menu(self._menuBar, tearoff=0)
+        self._fileMenu.add_command(
+            label="New Workspace",
+            command=self.uxNewWorkspace
+        )
+        self._fileMenu.add_separator()
+        self._fileMenu.add_command(
+            label="Load Workspace...",
+            command=self.uxLoadWorkspace
+        )
+        self._fileMenu.add_command(
+            label="Save Workspace",
+            command=self.uxSaveWorkspace
+        )
+        self._fileMenu.add_command(
+            label="Save Workspace As...",
+            command=self.uxSaveWorkspaceAs
+        )
+        self._fileMenu.add_separator()
         self._fileMenu.add_command(label="Save PDF", command=self.uxSavePDF)
         self._fileMenu.add_command(label="Save PDF As", command=self.uxSavePDFAs)
         self._fileMenu.add_separator()
         self._fileMenu.add_command(label="Exit", command=lambda: self.onClose(self._root))
         self._menuBar.add_cascade(label="File", menu=self._fileMenu)
 
-        # Initializes API Keysmenu bar
-        self._helpMenu = tk.Menu(self._menuBar, tearoff=0)
-        self._helpMenu.add_command(label="Set API Key", command=self.uxSetApiKey)
-        self._menuBar.add_cascade(label="API Keys", menu=self._helpMenu)
+        self._optionsMenu = tk.Menu(self._menuBar, tearoff=0)
+        self._optionsMenu.add_command(
+            label="Advanced PDF Options",
+            command=self.uxAdvancedPDFOptions
+        )
+        self._optionsMenu.add_separator()
+        self._optionsMenu.add_command(
+            label="Select Cards for Corner Extension...",
+            command=self.uxSelectBorderExtensions
+        )
+        self._optionsMenu.add_separator()
+        self._optionsMenu.add_command(
+            label="Reset PDF Options",
+            command=self.uxResetPDFOptions
+        )
+        self._menuBar.add_cascade(label="Options", menu=self._optionsMenu)
+
+        self._api_key_menu = tk.Menu(self._menuBar, tearoff=0)
+        self._api_key_menu.add_command(
+            label="",
+            state="disabled"
+        )
+        self._api_key_menu.add_separator()
+        self._api_key_menu.add_command(command=self.uxSetApiKey)
+        self._optionsMenu.add_separator()
+        self._optionsMenu.add_cascade(label="API Key", menu=self._api_key_menu)
+        self._refreshApiKeyMenu()
         
         # Initializes help menu bar
         self._helpMenu = tk.Menu(self._menuBar, tearoff=0)
