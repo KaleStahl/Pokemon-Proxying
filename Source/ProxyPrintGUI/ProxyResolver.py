@@ -9,6 +9,7 @@ import sqlite3
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from functools import lru_cache
 from io import BytesIO
 from urllib.parse import quote
 
@@ -1055,6 +1056,19 @@ def _fit_image_dimension(image, target_size, horizontal):
     return expanded
 
 
+@lru_cache(maxsize=8)
+def _get_rounded_card_mask(width, height, radius):
+    antialias_scale = 4
+    mask_size = (width * antialias_scale, height * antialias_scale)
+    alpha_mask = Image.new("L", mask_size, 0)
+    ImageDraw.Draw(alpha_mask).rounded_rectangle(
+        (0, 0, mask_size[0] - 1, mask_size[1] - 1),
+        radius=radius * antialias_scale,
+        fill=255
+    )
+    return alpha_mask.resize((width, height), Image.Resampling.LANCZOS)
+
+
 def extend_card_corners(image, target_border_width):
     if target_border_width <= 0:
         raise ValueError("Target border width must be greater than zero.")
@@ -1089,15 +1103,7 @@ def extend_card_corners(image, target_border_width):
         extended = extended.convert("RGBA")
 
     radius = max(1, int(round(height * CARD_CORNER_RADIUS_RATIO)))
-    antialias_scale = 4
-    mask_size = (width * antialias_scale, height * antialias_scale)
-    alpha_mask = Image.new("L", mask_size, 0)
-    ImageDraw.Draw(alpha_mask).rounded_rectangle(
-        (0, 0, mask_size[0] - 1, mask_size[1] - 1),
-        radius=radius * antialias_scale,
-        fill=255
-    )
-    alpha_mask = alpha_mask.resize((width, height), Image.Resampling.LANCZOS)
+    alpha_mask = _get_rounded_card_mask(width, height, radius)
     extended.putalpha(ImageChops.multiply(extended.getchannel("A"), alpha_mask))
     return extended
 

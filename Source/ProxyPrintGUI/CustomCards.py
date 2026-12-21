@@ -130,6 +130,57 @@ def parse_line(line):
 def collate_decklist(decklist):
     original_lines = decklist.splitlines()
     has_trailing_newline = decklist.endswith(("\n", "\r"))
+
+    category_header_pattern = re.compile(
+        r"^\s*(Pokémon|Pokemon|Trainer|Energy)\s*:\s*\d+\s*$",
+        re.IGNORECASE
+    )
+    category_order = []
+    category_sections = {}
+    preamble_lines = []
+    current_category = None
+    for line in original_lines:
+        header_match = category_header_pattern.fullmatch(line)
+        if header_match is not None:
+            if current_category is not None:
+                section_lines = category_sections[current_category]["lines"]
+                while section_lines and not section_lines[-1].strip():
+                    section_lines.pop()
+
+            label = header_match.group(1)
+            category = label.casefold().replace("é", "e")
+            section = category_sections.get(category)
+            if section is None:
+                section = {
+                    "label": label,
+                    "count": 0,
+                    "lines": []
+                }
+                category_sections[category] = section
+                category_order.append(category)
+            current_category = category
+            continue
+
+        if current_category is None:
+            preamble_lines.append(line)
+            continue
+
+        parsed = parse_line(line)
+        if parsed is not None:
+            category_sections[current_category]["count"] += parsed[0]
+        category_sections[current_category]["lines"].append(line)
+
+    if category_order:
+        original_lines = list(preamble_lines)
+        for category in category_order:
+            section = category_sections[category]
+            if original_lines and original_lines[-1].strip():
+                original_lines.append("")
+            original_lines.append(
+                "{}: {}".format(section["label"], section["count"])
+            )
+            original_lines.extend(section["lines"])
+
     collated_lines = []
     grouped_cards = {}
 

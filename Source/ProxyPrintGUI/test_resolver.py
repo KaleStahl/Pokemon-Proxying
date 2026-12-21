@@ -253,6 +253,24 @@ class ImageUpscalingTests(unittest.TestCase):
             any(0 < alpha < 255 for alpha in corner_alpha.getdata())
         )
 
+    def test_corner_mask_is_reused_for_same_sized_images(self):
+        pd._get_rounded_card_mask.cache_clear()
+        image = Image.new("RGB", (137, 191), (30, 70, 200))
+
+        with patch(
+            "ProxyResolver.ImageDraw.Draw",
+            wraps=ImageDraw.Draw
+        ) as draw:
+            first = pd.extend_card_corners(image, 5)
+            second = pd.extend_card_corners(image.copy(), 5)
+
+        self.assertEqual(draw.call_count, 1)
+        self.assertEqual(
+            first.getchannel("A").tobytes(),
+            second.getchannel("A").tobytes()
+        )
+        pd._get_rounded_card_mask.cache_clear()
+
     def test_corner_extension_targets_total_border_width_including_existing_border(self):
         width, height = 400, 560
         existing_border_width = 12

@@ -17,6 +17,7 @@ from PIL import Image, ImageChops, ImageDraw
 from reportlab.lib import colors
 from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
+import reportlab.rl_config as rl_config
 
 SOURCE_DIR = os.path.dirname(os.path.abspath(__file__))
 GUI_DIR = SOURCE_DIR
@@ -73,6 +74,7 @@ class PDFGeneratorTests(unittest.TestCase):
         app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
         app._root = Mock()
         app._workspace_file = None
+        app._workspaceHasUnsavedChanges = Mock(return_value=True)
 
         app._updateWindowTitle()
         app._workspace_file = os.path.join("workspaces", "Deck One.txt")
@@ -80,7 +82,26 @@ class PDFGeneratorTests(unittest.TestCase):
 
         self.assertEqual(
             app._root.title.call_args_list,
-            [call("ProxyPrintGUI"), call("ProxyPrintGUI-Deck One")]
+            [call("ProxyPrintGUI"), call("ProxyPrintGUI - Deck One")]
+        )
+
+    def test_window_title_marks_unchanged_workspace_as_saved(self):
+        app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
+        app._root = Mock()
+        app._workspace_file = os.path.join("workspaces", "Deck One.txt")
+        app._last_saved_workspace_state = ("saved",)
+        app._captureWorkspaceState = Mock(return_value=("saved",))
+
+        app._updateWindowTitle()
+        app._captureWorkspaceState.return_value = ("changed",)
+        app._updateWindowTitle()
+
+        self.assertEqual(
+            app._root.title.call_args_list,
+            [
+                call("ProxyPrintGUI - Deck One - Saved"),
+                call("ProxyPrintGUI - Deck One")
+            ]
         )
 
     def test_save_workspace_as_updates_window_title(self):
@@ -88,6 +109,7 @@ class PDFGeneratorTests(unittest.TestCase):
         app._generation_active = False
         app._workspace_file = None
         app._root = Mock()
+        app._workspaceHasUnsavedChanges = Mock(return_value=False)
         app._writeWorkspace = Mock(return_value=True)
         path = os.path.join("workspaces", "Deck One.txt")
 
@@ -97,7 +119,9 @@ class PDFGeneratorTests(unittest.TestCase):
         ):
             self.assertTrue(app.uxSaveWorkspaceAs())
 
-        app._root.title.assert_called_once_with("ProxyPrintGUI-Deck One")
+        app._root.title.assert_called_once_with(
+            "ProxyPrintGUI - Deck One - Saved"
+        )
 
     def test_save_pdf_uses_loaded_workspace_name_and_folder(self):
         app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
@@ -251,6 +275,35 @@ class PDFGeneratorTests(unittest.TestCase):
         self.assertEqual(
             CustomCards.collate_decklist(decklist),
             "5 Pikachu SVI 25\nPokémon\n3 Mew API:pop5-3"
+        )
+
+    def test_decklist_collation_merges_category_headers_and_recounts_cards(self):
+        decklist = (
+            "Pokémon: 2\n"
+            "1 Pikachu SVI 25\n"
+            "1 Eevee SVI 133\n\n"
+            "Trainer: 1\n"
+            "1 Potion SVI 188\n\n"
+            "Energy: 0\n\n"
+            "Pokemon: 3\n"
+            "2 Pikachu SVI 25\n"
+            "1 Charmander SVI 26\n\n"
+            "Trainer: 2\n"
+            "2 Potion SVI 188\n\n"
+            "Energy: 1\n"
+            "1 Lightning Energy SVE 12"
+        )
+
+        self.assertEqual(
+            CustomCards.collate_decklist(decklist),
+            "Pokémon: 5\n"
+            "3 Pikachu SVI 25\n"
+            "1 Eevee SVI 133\n"
+            "1 Charmander SVI 26\n\n"
+            "Trainer: 3\n"
+            "3 Potion SVI 188\n\n"
+            "Energy: 1\n"
+            "1 Lightning Energy SVE 12"
         )
 
     def test_custom_decklist_collation_merges_same_image_path(self):
@@ -2478,6 +2531,96 @@ class PDFGeneratorTests(unittest.TestCase):
             "https://example.test/card.png",
             target_size=(1500, 2100)
         )
+
+    def test_preview_prepared_print_image_is_reused_for_pdf_export(self):
+        generator = PDFGenerator()
+        options = PDFOptions()
+        image_url = "https://example.test/card.png"
+        card_image = Image.new("RGB", (63, 88), "white")
+        pdf = Mock()
+
+        with patch(
+            "PDFGenerator.proxies.get_image",
+            return_value=card_image
+        ) as get_image, patch(
+            "PDFGenerator.proxies.has_square_cropped_corners",
+            return_value=False
+        ), patch(
+            "PDFGenerator.canvas.Canvas",
+            return_value=pdf
+        ), patch(
+            "PDFGenerator.ImageReader",
+            side_effect=lambda image: image
+        ) as image_reader:
+            PDFGenerator.get_preview_image(
+                [{"image_url": image_url}],
+                0,
+                options,
+                306,
+                396,
+                print_image_cache=generator._print_image_cache
+            )
+            PDFGenerator._create_pdf(
+                [image_url],
+                "unused.pdf",
+                options,
+                print_image_cache=generator._print_image_cache
+            )
+
+        get_image.assert_called_once_with(image_url, target_size=(1500, 2100))
+        image_reader.assert_called_once()
+        pdf.drawImage.assert_called_once()
+
+    def test_pdf_reuses_image_reader_for_duplicate_cards_on_a_page(self):
+        options = PDFOptions(cards_per_page=2)
+        pdf = Mock()
+        card_image = Image.new("RGB", (63, 88), "white")
+        image_url = "https://example.test/card.png"
+
+        with patch(
+            "PDFGenerator.canvas.Canvas",
+            return_value=pdf
+        ), patch(
+            "PDFGenerator.ImageReader",
+            side_effect=lambda image: image
+        ) as image_reader, patch.object(
+            PDFGenerator,
+            "get_print_image",
+            return_value=card_image
+        ) as get_print_image:
+            PDFGenerator._create_pdf(
+                [image_url, image_url],
+                "unused.pdf",
+                options
+            )
+
+        get_print_image.assert_called_once()
+        image_reader.assert_called_once()
+        self.assertEqual(pdf.drawImage.call_count, 2)
+
+    def test_pdf_image_streams_skip_ascii85_and_restore_reportlab_config(self):
+        options = PDFOptions(cards_per_page=1)
+        image_url = "https://example.test/card.png"
+        card_image = Image.new("RGB", (63, 88), "white")
+        previous_use_a85 = rl_config.useA85
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            output_path = os.path.join(temp_dir, "proxies.pdf")
+            with patch(
+                "PDFGenerator.proxies.get_image",
+                return_value=card_image
+            ), patch(
+                "PDFGenerator.proxies.has_square_cropped_corners",
+                return_value=False
+            ):
+                PDFGenerator._create_pdf([image_url], output_path, options)
+
+            with open(output_path, "rb") as pdf_file:
+                pdf_contents = pdf_file.read()
+
+        self.assertIn(b"/FlateDecode", pdf_contents)
+        self.assertNotIn(b"/ASCII85Decode", pdf_contents)
+        self.assertEqual(rl_config.useA85, previous_use_a85)
 
     def test_card_backs_are_emitted_on_aligned_pages(self):
         options = PDFOptions(cards_per_page=1, cardBacks=True)

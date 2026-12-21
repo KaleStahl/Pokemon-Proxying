@@ -8,6 +8,8 @@ import json
 import math
 import os
 import textwrap
+import threading
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import lru_cache
 
@@ -17,6 +19,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.lib.units import inch, mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen import canvas
+import reportlab.rl_config as rl_config
 import reportlab
 
 import ProxyResolver as proxies
@@ -27,6 +30,9 @@ from PDFOptions import PDFOptions
 class PDFGenerator:
     '''Resolve a decklist, prepare card images, and optionally create its PDF.'''
 
+    _MAX_PRINT_IMAGE_CACHE_BYTES = 128 * 1024 * 1024
+    _REPORTLAB_ENCODING_LOCK = threading.RLock()
+
     def __init__(self):
         self._prepared_decklists = {}
         self._preview_images_by_card = {}
@@ -34,6 +40,11 @@ class PDFGenerator:
         self._border_extension_overrides = {}
         self._border_extension_selections = {}
         self._border_extension_items_by_decklist = {}
+        self._print_image_cache = {
+            "images": OrderedDict(),
+            "size_bytes": 0,
+            "lock": threading.RLock()
+        }
 
     @staticmethod
     def _getCardKey(decklist_format, set_code, number):
@@ -495,7 +506,8 @@ class PDFGenerator:
                 image_urls,
                 output_file,
                 options,
-                self._border_extension_overrides
+                self._border_extension_overrides,
+                self._print_image_cache
             )
             if progress_callback is not None:
                 progress_callback("pdf", 1, 1)
@@ -508,7 +520,8 @@ class PDFGenerator:
         options,
         max_width,
         max_height,
-        border_extension_overrides=None
+        border_extension_overrides=None,
+        print_image_cache=None
     ):
         if max_width <= 0 or max_height <= 0:
             raise ValueError("Preview dimensions must be greater than zero.")
@@ -589,7 +602,8 @@ class PDFGenerator:
                         image_url,
                         options,
                         border_extension_overrides.get(image_url),
-                        max_size=(card_width, card_height)
+                        max_size=(card_width, card_height),
+                        print_image_cache=print_image_cache
                     )
                     image.thumbnail((card_width, card_height), Image.LANCZOS)
                     page_image.paste(
@@ -682,7 +696,34 @@ class PDFGenerator:
         page_image.paste(placeholder, (x, y))
 
     @staticmethod
-    def get_print_image(image_url, options, extend_corners=None, max_size=None):
+    def get_print_image(
+        image_url,
+        options,
+        extend_corners=None,
+        max_size=None,
+        print_image_cache=None
+    ):
+        cache_key = None
+        if print_image_cache is not None:
+            cache_key = PDFGenerator._get_print_image_cache_key(
+                image_url,
+                options,
+                extend_corners
+            )
+            with print_image_cache["lock"]:
+                cached = print_image_cache["images"].get(cache_key)
+                if cached is not None:
+                    print_image_cache["images"].move_to_end(cache_key)
+                    cached_image = cached[0].copy()
+                else:
+                    cached_image = None
+            if cached_image is not None:
+                if max_size is not None:
+                    if len(max_size) != 2 or any(size <= 0 for size in max_size):
+                        raise ValueError("Preview image dimensions must be greater than zero.")
+                    cached_image.thumbnail(max_size, Image.LANCZOS)
+                return cached_image
+
         image = PDFGenerator._getImageSource(
             image_url,
             target_size=PDFGenerator._get_target_image_size(options)
@@ -724,9 +765,54 @@ class PDFGenerator:
             )
         if alpha is not None:
             image.putalpha(alpha)
+        if print_image_cache is not None:
+            size_bytes = image.width * image.height * len(image.getbands())
+            if size_bytes <= PDFGenerator._MAX_PRINT_IMAGE_CACHE_BYTES:
+                cached_image = image.copy()
+                with print_image_cache["lock"]:
+                    previous = print_image_cache["images"].pop(cache_key, None)
+                    if previous is not None:
+                        print_image_cache["size_bytes"] -= previous[1]
+                    print_image_cache["images"][cache_key] = (
+                        cached_image,
+                        size_bytes
+                    )
+                    print_image_cache["size_bytes"] += size_bytes
+                    while (
+                        print_image_cache["size_bytes"]
+                        > PDFGenerator._MAX_PRINT_IMAGE_CACHE_BYTES
+                    ):
+                        _, (_, removed_size) = print_image_cache["images"].popitem(
+                            last=False
+                        )
+                        print_image_cache["size_bytes"] -= removed_size
         if max_size is not None:
             image.thumbnail(max_size, Image.LANCZOS)
         return image
+
+    @staticmethod
+    def _get_print_image_cache_key(image_url, options, extend_corners):
+        source_identity = str(image_url)
+        modified_ns = None
+        if os.path.isfile(image_url):
+            source_identity = os.path.normcase(os.path.abspath(image_url))
+            modified_ns = os.stat(source_identity).st_mtime_ns
+        return (
+            source_identity,
+            modified_ns,
+            PDFGenerator._get_target_image_size(options),
+            options.card_width,
+            options.card_height,
+            options.saturation,
+            options.brightness,
+            options.contrast,
+            options.red,
+            options.green,
+            options.blue,
+            proxies.CARD_BORDER_WIDTH_MM,
+            proxies.CARD_CORNER_RADIUS_RATIO,
+            extend_corners
+        )
 
     @staticmethod
     def _get_target_image_size(options):
@@ -855,7 +941,8 @@ class PDFGenerator:
         image_urls,
         output_file,
         options,
-        border_extension_overrides=None
+        border_extension_overrides=None,
+        print_image_cache=None
     ):
         page_width = options.page_width
         page_height = options.page_height
@@ -887,9 +974,19 @@ class PDFGenerator:
         )
         border_extension_overrides = border_extension_overrides or {}
 
+        def draw_image(*args, **kwargs):
+            with PDFGenerator._REPORTLAB_ENCODING_LOCK:
+                use_a85 = rl_config.useA85
+                rl_config.useA85 = 0
+                try:
+                    pdf.drawImage(*args, **kwargs)
+                finally:
+                    rl_config.useA85 = use_a85
+
         for page_start in range(0, len(image_urls), cards_per_page):
             page_urls = image_urls[page_start:page_start + cards_per_page]
             page_positions = []
+            image_readers = {}
             for offset, image_url in enumerate(page_urls):
                 row = offset // columns
                 column = offset % columns
@@ -898,12 +995,17 @@ class PDFGenerator:
                     card_height + vertical_spacing
                 )
                 page_positions.append((x, y))
-                pdf.drawImage(
-                    ImageReader(PDFGenerator.get_print_image(
+                image_reader = image_readers.get(image_url)
+                if image_reader is None:
+                    image_reader = ImageReader(PDFGenerator.get_print_image(
                         image_url,
                         options,
-                        border_extension_overrides.get(image_url)
-                    )),
+                        border_extension_overrides.get(image_url),
+                        print_image_cache=print_image_cache
+                    ))
+                    image_readers[image_url] = image_reader
+                draw_image(
+                    image_reader,
                     x,
                     y,
                     width=card_width,
@@ -940,7 +1042,7 @@ class PDFGenerator:
                         options.orientation,
                         options.card_back_flip_edge
                     )
-                    pdf.drawImage(
+                    draw_image(
                         card_back_reader,
                         x,
                         y,

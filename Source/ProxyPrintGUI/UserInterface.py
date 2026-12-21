@@ -101,7 +101,7 @@ class UserInterface:
         webbrowser.open_new("https://github.com/KaleStahl/Pokemon-Proxying")
         return None
 
-    def _updateWindowTitle(self):
+    def _updateWindowTitle(self, *_args):
         title = "ProxyPrintGUI"
         workspace_file = getattr(self, "_workspace_file", None)
         if workspace_file:
@@ -109,7 +109,9 @@ class UserInterface:
                 os.path.basename(os.path.normpath(workspace_file))
             )[0]
             if workspace_name:
-                title = "{}-{}".format(title, workspace_name)
+                title = "{} - {}".format(title, workspace_name)
+                if not self._workspaceHasUnsavedChanges():
+                    title = "{} - Saved".format(title)
         self._root.title(title)
 
     def onClose(self, window):
@@ -163,10 +165,11 @@ class UserInterface:
         )
 
     def _workspaceHasUnsavedChanges(self):
-        if self._last_saved_workspace_state is None:
+        saved_state = getattr(self, "_last_saved_workspace_state", None)
+        if saved_state is None:
             return True
         try:
-            return self._captureWorkspaceState() != self._last_saved_workspace_state
+            return self._captureWorkspaceState() != saved_state
         except (KeyError, StopIteration, TypeError, ValueError, RuntimeError):
             return True
 
@@ -193,6 +196,7 @@ class UserInterface:
             return None
         if output_file is not None:
             self._pdf_options.output_file = output_file
+            self._updateWindowTitle()
 
         self._generation_active = True
         self._generation_progress_bar.configure(maximum=1, value=0)
@@ -565,6 +569,7 @@ class UserInterface:
         self._fetched_decklist = None
         self._fetched_decklist_format = None
         self._status.set(status_message)
+        self._updateWindowTitle()
         return None
 
     def uxAddCustomCards(self):
@@ -1423,7 +1428,8 @@ class UserInterface:
                 self._pdf_options,
                 max_width,
                 max_height,
-                border_extension_overrides
+                border_extension_overrides,
+                self._pdf_generator._print_image_cache
             )
             self._preview_render_cache[cache_key] = page_image
             while len(self._preview_render_cache) > 6:
@@ -1614,6 +1620,7 @@ class UserInterface:
                 card_key: variable.get()
                 for card_key, variable in selection_vars.items()
             })
+            self._updateWindowTitle()
             if self._preview_cards:
                 self._updatePreview()
                 self._status.set("Card corner extension selections updated.")
@@ -1722,6 +1729,7 @@ class UserInterface:
             messagebox.showerror("Save workspace failed", str(error))
             return False
         self._last_saved_workspace_state = self._captureWorkspaceState()
+        self._updateWindowTitle()
         self._status.set("Workspace saved to {}.".format(path))
         return True
 
@@ -1776,11 +1784,11 @@ class UserInterface:
             border_extension_selections
         )
         self._workspace_file = path
-        self._updateWindowTitle()
         self._fetched_decklist = None
         self._fetched_decklist_format = None
         self._clearPreview()
         self._last_saved_workspace_state = self._captureWorkspaceState()
+        self._updateWindowTitle()
         self._status.set("Workspace loaded. Fetch images to prepare this decklist.")
         return None
 
@@ -1924,7 +1932,6 @@ class UserInterface:
         self._setPDFOptionVariables()
         self._pdf_generator.clear_border_extension_overrides()
         self._workspace_file = None
-        self._updateWindowTitle()
         self._new_workspace_after_pdf = False
         self._fetched_decklist = None
         self._fetched_decklist_format = None
@@ -1936,6 +1943,7 @@ class UserInterface:
             self._preview_zoom_label_var.set("Fit")
         self._clearPreview()
         self._last_saved_workspace_state = self._captureWorkspaceState()
+        self._updateWindowTitle()
         self._status.set("New workspace created.")
         return True
 
@@ -2118,6 +2126,44 @@ class UserInterface:
         ):
             variable.trace_add("write", self._refreshPageCapacity)
         self._margin_var.trace_add("write", self._applyUniformMargin)
+        for variable in (
+            self._margin_var,
+            self._left_margin_var,
+            self._right_margin_var,
+            self._top_margin_var,
+            self._bottom_margin_var,
+            self._horizontal_spacing_var,
+            self._vertical_spacing_var,
+            self._orientation_var,
+            self._paper_var,
+            self._card_width_var,
+            self._card_height_var,
+            self._cards_per_page_var,
+            self._autofit_var,
+            self._print_proxy_text_var,
+            self._proxy_text_var,
+            self._proxy_text_bold_var,
+            self._proxy_text_italic_var,
+            self._proxy_text_color_var,
+            self._proxy_text_font_size_var,
+            self._proxy_text_justification_var,
+            self._saturation_var,
+            self._brightness_var,
+            self._contrast_var,
+            self._red_var,
+            self._green_var,
+            self._blue_var,
+            self._card_backs_var,
+            self._card_back_file_var,
+            self._card_back_flip_edge_var,
+            self._card_back_text_var,
+            self._card_back_text_bold_var,
+            self._card_back_text_italic_var,
+            self._card_back_text_color_var,
+            self._card_back_text_font_size_var,
+            self._card_back_text_justification_var
+        ):
+            variable.trace_add("write", self._updateWindowTitle)
         self._advanced_options_window = None
         self._refreshing_page_capacity = False
         self._syncing_autofit_values = False
@@ -2849,6 +2895,7 @@ class UserInterface:
             padx=(0, 5)
         )
         self._decklist_format = tk.StringVar(value=proxies.LIMITLESS_FORMAT)
+        self._decklist_format.trace_add("write", self._updateWindowTitle)
         self._decklist_format_combobox = ttk.Combobox(
             format_selector,
             textvariable=self._decklist_format,
@@ -3180,6 +3227,7 @@ class UserInterface:
 
         self._refreshPageCapacity()
         self._last_saved_workspace_state = self._captureWorkspaceState()
+        self._updateWindowTitle()
         return None
 
     def uxFileMenu(self):
