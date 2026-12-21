@@ -5,6 +5,7 @@ Last Updated on 2026-12-20 by Kale Stahl
 """
 
 from collections import OrderedDict
+import json
 import os
 import queue
 import sys
@@ -1159,10 +1160,11 @@ class PDFGeneratorTests(unittest.TestCase):
         app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
         app._root = Mock()
         app._save_before_exit_var = Mock()
+        app._recent_workspaces = []
         app.uxNewWorkspace = Mock()
         app.uxSaveWorkspace = Mock()
         app.uxSaveWorkspaceAs = Mock()
-        menus = [Mock() for _ in range(5)]
+        menus = [Mock() for _ in range(6)]
         with patch("UserInterface.tk.Menu", side_effect=menus), patch.object(
             proxies,
             "has_api_key",
@@ -1170,7 +1172,7 @@ class PDFGeneratorTests(unittest.TestCase):
         ):
             app.uxFileMenu()
 
-        options_menu = menus[2]
+        options_menu = menus[3]
         file_commands = {
             call.kwargs["label"]: call.kwargs
             for call in menus[1].add_command.call_args_list
@@ -1199,15 +1201,41 @@ class PDFGeneratorTests(unittest.TestCase):
         ):
             self.assertEqual(shortcuts[sequence](None), "break")
             command.assert_called_once_with()
-        self.assertIn(
-            "Save Before Exit",
+        self.assertEqual(
             [
                 call.kwargs["label"]
-                for call in options_menu.add_checkbutton.call_args_list
+                for call in menus[1].add_checkbutton.call_args_list
+            ],
+            ["Save Before Exit"]
+        )
+        self.assertEqual(
+            [menu_call[0] for menu_call in menus[1].method_calls[-2:]],
+            ["add_checkbutton", "add_command"]
+        )
+        self.assertEqual(
+            menus[1].method_calls[-1].kwargs["label"],
+            "Exit"
+        )
+        self.assertEqual(
+            [
+                call.kwargs["label"]
+                for call in options_menu.add_command.call_args_list
+            ],
+            [
+                "Advanced PDF Options",
+                "Reset PDF Options",
+                "Select Cards for Corner Extension..."
             ]
         )
         self.assertIn(
-            ("API Key", menus[3]),
+            ("Load Recent Workspace", menus[2]),
+            [
+                (call.kwargs["label"], call.kwargs["menu"])
+                for call in menus[1].add_cascade.call_args_list
+            ]
+        )
+        self.assertIn(
+            ("API Key", menus[4]),
             [
                 (call.kwargs["label"], call.kwargs["menu"])
                 for call in options_menu.add_cascade.call_args_list
@@ -1220,6 +1248,42 @@ class PDFGeneratorTests(unittest.TestCase):
             ],
             ["File", "Options", "Help"]
         )
+
+    def test_recent_workspaces_are_deduplicated_and_limited_to_three(self):
+        app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
+        with tempfile.TemporaryDirectory() as directory:
+            recent_file = os.path.join(directory, "recent.json")
+            with patch.object(app, "_recentWorkspacesFile", return_value=recent_file):
+                paths = [
+                    os.path.join(directory, "one.txt"),
+                    os.path.join(directory, "two.txt"),
+                    os.path.join(directory, "three.txt"),
+                    os.path.join(directory, "four.txt"),
+                ]
+                for path in paths:
+                    app._recordRecentWorkspace(path)
+                app._recordRecentWorkspace(paths[2])
+
+                with open(recent_file, "r", encoding="utf-8") as file:
+                    persisted_paths = json.load(file)
+                app._recent_workspace_menu = Mock()
+                app._loadWorkspace = Mock()
+                app._refreshRecentWorkspaceMenu()
+                first_recent_command = (
+                    app._recent_workspace_menu.add_command.call_args_list[0]
+                    .kwargs["command"]
+                )
+                first_recent_command()
+
+        self.assertEqual(
+            persisted_paths,
+            [
+                os.path.abspath(paths[2]),
+                os.path.abspath(paths[3]),
+                os.path.abspath(paths[1])
+            ]
+        )
+        app._loadWorkspace.assert_called_once_with(os.path.abspath(paths[2]))
 
     def test_enter_generates_preview_but_preserves_decklist_newlines(self):
         app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)

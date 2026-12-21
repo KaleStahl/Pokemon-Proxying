@@ -4,8 +4,9 @@ Created on 2026-08-24 by Kale Stahl
 Last Updated on 2026-12-20 by Kale Stahl
 '''
 
-import os
+import json
 import math
+import os
 import queue
 import re
 import sys
@@ -78,6 +79,8 @@ class UserInterface:
         self._border_extension_window = None
         self._api_key_menu = None
         self._workspace_file = None
+        self._recent_workspaces = self._loadRecentWorkspaces()
+        self._recent_workspace_menu = None
         self._save_before_exit_var = tk.BooleanVar(master=self._root, value=False)
         self._new_workspace_after_pdf = False
         self._close_after_pdf_save = False
@@ -2333,6 +2336,92 @@ class UserInterface:
             )
         return None
 
+    @staticmethod
+    def _recentWorkspacesFile():
+        return os.path.join(
+            os.path.dirname(proxies.CARD_LOOKUP_CACHE_PATH),
+            "recent_workspaces.json"
+        )
+
+    def _loadRecentWorkspaces(self):
+        try:
+            with open(self._recentWorkspacesFile(), "r", encoding="utf-8") as file:
+                workspaces = json.load(file)
+        except FileNotFoundError:
+            return []
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            messagebox.showwarning(
+                "Recent workspaces unavailable",
+                "Could not read recent workspaces: {}".format(error)
+            )
+            return []
+
+        if not isinstance(workspaces, list) or any(
+            not isinstance(path, str) or not path.strip()
+            for path in workspaces
+        ):
+            messagebox.showwarning(
+                "Recent workspaces unavailable",
+                "The saved recent-workspaces list is invalid."
+            )
+            return []
+
+        recent_workspaces = []
+        seen_paths = set()
+        for path in workspaces:
+            absolute_path = os.path.abspath(os.path.expanduser(path))
+            normalized_path = os.path.normcase(absolute_path)
+            if normalized_path in seen_paths:
+                continue
+            seen_paths.add(normalized_path)
+            recent_workspaces.append(absolute_path)
+        return recent_workspaces[:3]
+
+    def _saveRecentWorkspaces(self):
+        recent_workspaces_file = self._recentWorkspacesFile()
+        try:
+            os.makedirs(os.path.dirname(recent_workspaces_file), exist_ok=True)
+            with open(recent_workspaces_file, "w", encoding="utf-8") as file:
+                json.dump(self._recent_workspaces, file, indent=2)
+        except (OSError, UnicodeError) as error:
+            messagebox.showwarning(
+                "Recent workspaces unavailable",
+                "Could not save recent workspaces: {}".format(error)
+            )
+        return None
+
+    def _recordRecentWorkspace(self, path):
+        absolute_path = os.path.abspath(os.path.expanduser(path))
+        normalized_path = os.path.normcase(absolute_path)
+        recent_workspaces = [
+            recent_path
+            for recent_path in getattr(self, "_recent_workspaces", [])
+            if os.path.normcase(recent_path) != normalized_path
+        ]
+        self._recent_workspaces = [absolute_path] + recent_workspaces[:2]
+        self._saveRecentWorkspaces()
+        self._refreshRecentWorkspaceMenu()
+        return None
+
+    def _refreshRecentWorkspaceMenu(self):
+        menu = getattr(self, "_recent_workspace_menu", None)
+        if menu is None:
+            return None
+        last_index = menu.index("end")
+        if last_index is not None:
+            menu.delete(0, last_index)
+        if not self._recent_workspaces:
+            menu.add_command(label="No recent workspaces", state="disabled")
+            return None
+        for path in self._recent_workspaces:
+            menu.add_command(
+                label=os.path.basename(path),
+                command=lambda workspace_path=path: self._loadWorkspace(
+                    workspace_path
+                )
+            )
+        return None
+
     def uxSaveWorkspace(self):
         """
         Saves the current workspace to the existing workspace file, or prompts for a new file if none exists.
@@ -2429,6 +2518,7 @@ class UserInterface:
         except (OSError, TypeError, ValueError, RuntimeError) as error:
             messagebox.showerror("Save workspace failed", str(error))
             return False
+        self._recordRecentWorkspace(path)
         self._last_saved_workspace_state = self._captureWorkspaceState()
         self._updateWindowTitle()
         self._status.set("Workspace saved to {}.".format(path))
@@ -2457,6 +2547,16 @@ class UserInterface:
             filetypes=(("ProxyPrintGUI workspaces", "*.txt"), ("All files", "*.*"))
         )
         if not path:
+            return None
+
+        return self._loadWorkspace(path)
+
+    def _loadWorkspace(self, path):
+        if self._generation_active:
+            messagebox.showinfo(
+                "Generation in progress",
+                "Wait for generation to finish before loading a workspace."
+            )
             return None
 
         try:
@@ -2497,6 +2597,7 @@ class UserInterface:
             border_extension_selections
         )
         self._workspace_file = path
+        self._recordRecentWorkspace(path)
         self._fetched_decklist = None
         self._fetched_decklist_format = None
         self._clearPreview()
@@ -4299,6 +4400,12 @@ class UserInterface:
             label="Load Workspace...",
             command=self.uxLoadWorkspace
         )
+        self._recent_workspace_menu = tk.Menu(self._fileMenu, tearoff=0)
+        self._refreshRecentWorkspaceMenu()
+        self._fileMenu.add_cascade(
+            label="Load Recent Workspace",
+            menu=self._recent_workspace_menu
+        )
         self._fileMenu.add_command(
             label="Save Workspace",
             command=self.uxSaveWorkspace,
@@ -4313,6 +4420,10 @@ class UserInterface:
         self._fileMenu.add_command(label="Save PDF", command=self.uxSavePDF)
         self._fileMenu.add_command(label="Save PDF As", command=self.uxSavePDFAs)
         self._fileMenu.add_separator()
+        self._fileMenu.add_checkbutton(
+            label="Save Before Exit",
+            variable=self._save_before_exit_var
+        )
         self._fileMenu.add_command(label="Exit", command=lambda: self.onClose(self._root))
         self._menuBar.add_cascade(label="File", menu=self._fileMenu)
 
@@ -4321,20 +4432,14 @@ class UserInterface:
             label="Advanced PDF Options",
             command=self.uxAdvancedPDFOptions
         )
+        self._optionsMenu.add_command(
+            label="Reset PDF Options",
+            command=self.uxResetPDFOptions
+        )
         self._optionsMenu.add_separator()
         self._optionsMenu.add_command(
             label="Select Cards for Corner Extension...",
             command=self.uxSelectBorderExtensions
-        )
-        self._optionsMenu.add_separator()
-        self._optionsMenu.add_checkbutton(
-            label="Save Before Exit",
-            variable=self._save_before_exit_var
-        )
-        self._optionsMenu.add_separator()
-        self._optionsMenu.add_command(
-            label="Reset PDF Options",
-            command=self.uxResetPDFOptions
         )
         self._menuBar.add_cascade(label="Options", menu=self._optionsMenu)
 
