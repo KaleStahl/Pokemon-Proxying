@@ -1283,8 +1283,10 @@ class LimitlessLookupTests(unittest.TestCase):
         source_dir = os.path.dirname(
             os.path.dirname(os.path.abspath(pd.__file__))
         )
-        with open(os.path.join(source_dir, "decklist.txt"), encoding="utf-8") as decklist_file:
-            deck_lines = decklist_file.read().splitlines()
+        deck_lines = [
+            "1 Pikachu SVI 25",
+            "2 Eevee SVI 133"
+        ]
         with open(
             os.path.join(source_dir, "ProxyPrintGUI", "en_sets.json"),
             encoding="utf-8"

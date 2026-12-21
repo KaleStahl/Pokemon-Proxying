@@ -75,7 +75,11 @@ class PDFGenerator:
             The normalized decklist format, set code, and card number.
         """
         if set_code.upper() == "CUSTOM":
-            number = os.path.normcase(os.path.abspath(number)).upper()
+            try:
+                number = os.path.relpath(os.path.abspath(number))
+            except ValueError:
+                pass
+            number = os.path.normcase(number).upper()
         else:
             number = number.upper()
         return (decklist_format, set_code.upper(), number)
@@ -756,9 +760,12 @@ class PDFGenerator:
         page_cards = preview_cards[start:start + cards_per_page]
         card_back_image = None
         if is_back_page:
-            if not options.card_back_file:
+            card_back_file = CustomCards.resolve_image_path(
+                options.card_back_file
+            )
+            if not card_back_file:
                 raise ValueError("Choose a card-back image or turn off card backs.")
-            with Image.open(options.card_back_file) as image_file:
+            with Image.open(card_back_file) as image_file:
                 card_back_image = image_file.convert("RGB")
             card_back_image.thumbnail((card_width, card_height), Image.LANCZOS)
 
@@ -1295,11 +1302,14 @@ class PDFGenerator:
 
         card_back_reader = None
         if options.card_backs:
-            if not options.card_back_file:
+            card_back_file = CustomCards.resolve_image_path(
+                options.card_back_file
+            )
+            if not card_back_file:
                 raise ValueError("Choose a card-back image or turn off card backs.")
             if options.card_back_flip_edge not in ("long", "short"):
                 raise ValueError("Card backs must flip on the long or short edge.")
-            with Image.open(options.card_back_file) as card_back_image:
+            with Image.open(card_back_file) as card_back_image:
                 card_back_reader = ImageReader(card_back_image.convert("RGB"))
 
         pdf = canvas.Canvas(

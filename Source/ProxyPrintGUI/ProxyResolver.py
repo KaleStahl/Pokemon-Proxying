@@ -8,14 +8,16 @@ import re
 import sqlite3
 import threading
 import time
+import unicodedata
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from functools import lru_cache
 from io import BytesIO
 from urllib.parse import quote
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter
-
-import ProxiesFromDeck as legacy
+from pokemontcgsdk import Card, RestClient
+import requests
+from reportlab.lib.units import inch, mm
 
 
 LIMITLESS_FORMAT = "Limitless"
@@ -30,21 +32,20 @@ IMAGE_RETRYABLE_STATUS_CODES = {408, 429, 500, 502, 503, 504}
 MAX_API_QUERY_URL_LENGTH = 6000
 API_CARDS_URL = "https://api.pokemontcg.io/v2/cards"
 
-CARD_W = legacy.CARD_W
-CARD_H = legacy.CARD_H
-TARGET_DPI = legacy.TARGET_DPI
-TARGET_W = legacy.TARGET_W
-TARGET_H = legacy.TARGET_H
-SATURATION = legacy.SATURATION
-BRIGHTNESS = legacy.BRIGHTNESS
-CONTRAST = legacy.CONTRAST
+CARD_W = 63 * mm
+CARD_H = 88 * mm
+TARGET_DPI = 600
+CARD_WIDTH_IN = CARD_W / inch
+CARD_HEIGHT_IN = CARD_H / inch
+TARGET_W = int(CARD_WIDTH_IN * TARGET_DPI)
+TARGET_H = int(CARD_HEIGHT_IN * TARGET_DPI)
+SATURATION = 1.0
+BRIGHTNESS = 1.0
+CONTRAST = 1.0
 CARD_BORDER_WIDTH_MM = 2.4
 CARD_CORNER_RADIUS_RATIO = 26 / 734
 _BORDER_DETECTION_MAX_SIZE = (200, 280)
 
-Card = legacy.Card
-RestClient = legacy.RestClient
-requests = legacy.requests
 api_session = requests.Session()
 image_session = requests.Session()
 logger = logging.getLogger(__name__)
@@ -1365,7 +1366,7 @@ def get_image(url, target_size=None):
     image = ImageEnhance.Color(image).enhance(SATURATION)
     image = ImageEnhance.Brightness(image).enhance(BRIGHTNESS)
     image = ImageEnhance.Contrast(image).enhance(CONTRAST)
-    image = legacy.adjust_gamma(image, 0.92)
+    image = adjust_gamma(image, 0.92)
     image = image.filter(
         ImageFilter.UnsharpMask(radius=0.5, percent=120, threshold=2)
     )
@@ -1650,9 +1651,134 @@ def extend_card_corners(image, target_border_width):
     return extended
 
 
-norm = legacy.norm
-normalize_name_for_api = legacy.normalize_name_for_api
-build_name_aliases = legacy.build_name_aliases
-make_lookup_key = legacy.make_lookup_key
-resolve = legacy.resolve
-adjust_gamma = legacy.adjust_gamma
+def norm(text):
+    text = str(text).lower()
+    text = text.replace("★", "star").replace("◇", "prism star")
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(
+        character
+        for character in text
+        if not unicodedata.combining(character)
+    )
+    text = re.sub(r"[^a-z0-9\s]", "", text)
+    return re.sub(r"\s+", " ", text).strip()
+
+
+def normalize_name_for_api(name):
+    name = re.sub(r"\bprism\s*star\b", "◇", name, flags=re.IGNORECASE)
+    name = re.sub(r"\bstar\b", "★", name, flags=re.IGNORECASE)
+
+    def replace_energy(match):
+        return " ".join("{{{}}}".format(letter) for letter in match.group(1))
+
+    if re.search(r"\b(unit|blend)\s+energy\b", name, re.IGNORECASE):
+        name = re.sub(r"\b([LWMFPDC]+)\b$", replace_energy, name)
+    return re.sub(r"\s+", " ", name).strip()
+
+
+def build_name_aliases(name):
+    if not name:
+        return []
+    raw = str(name).strip()
+    lowered = raw.lower()
+    aliases = [raw, lowered]
+    normalized = re.sub(r"[^a-z0-9]+", " ", lowered).strip()
+    normalized = re.sub(r"\s+", " ", normalized)
+    compact = re.sub(r"[^a-z0-9]+", "", lowered)
+    apostrophe_safe = re.sub(r"['’]", "", lowered)
+    apostrophe_normalized = re.sub(
+        r"[^a-z0-9]+",
+        " ",
+        apostrophe_safe
+    ).strip()
+    apostrophe_normalized = re.sub(r"\s+", " ", apostrophe_normalized)
+    apostrophe_compact = re.sub(r"[^a-z0-9]+", "", apostrophe_safe)
+    aliases.extend((
+        normalized,
+        compact,
+        apostrophe_normalized,
+        apostrophe_compact
+    ))
+    for suffix in (
+        " ex", " gx", " legend", " star", " prism star",
+        " lv x", " lv.x", " g", " v"
+    ):
+        if suffix in lowered:
+            without_suffix = lowered.replace(suffix, " ").strip()
+            aliases.extend((
+                without_suffix,
+                re.sub(r"[^a-z0-9]+", " ", without_suffix).strip(),
+                re.sub(r"[^a-z0-9]+", "", without_suffix)
+            ))
+    return list(dict.fromkeys(alias.strip() for alias in aliases if alias.strip()))
+
+
+def make_lookup_key(name, number, set_code):
+    return (
+        norm(name),
+        str(number).upper().strip(),
+        str(set_code).upper().strip()
+    )
+
+
+def resolve(cards, name, number, set_code):
+    if not cards:
+        return None
+    target_name = norm(name)
+    target_number = str(number).upper()
+    target_aliases = set(build_name_aliases(name))
+    best = None
+    best_score = -999
+    best_name_score = -1
+    for card in cards:
+        score = 0
+        name_score = 0
+        card_name = norm(card.name)
+        card_number = str(card.number).upper()
+        same_set = False
+        card_aliases = set(build_name_aliases(card.name))
+        if card_name == target_name:
+            name_score = 100
+            score += 100
+        alias_overlap = len(target_aliases & card_aliases)
+        if alias_overlap:
+            name_score = max(name_score, 80 * alias_overlap)
+            score += 80 * alias_overlap
+        elif target_name in card_name or card_name in target_name:
+            name_score = 50
+            score += 50
+        if card_number == target_number:
+            score += 100
+        elif target_number and card_number.endswith(target_number):
+            score += 50
+        if hasattr(card, "set") and card.set:
+            set_id = card.set.id.lower()
+            if set_code.lower() in set_id:
+                score += 50
+                same_set = True
+            if card.set.ptcgoCode and (
+                card.set.ptcgoCode.upper() == set_code.upper()
+            ):
+                score += 100
+                same_set = True
+        if card_number == target_number and same_set:
+            score += 150
+        if hasattr(card, "images"):
+            score += 5
+        if name_score >= 50 and (
+            name_score > best_name_score
+            or (name_score == best_name_score and score > best_score)
+        ):
+            best_name_score = name_score
+            best_score = score
+            best = card
+    return best
+
+
+def adjust_gamma(image, gamma=0.92):
+    inverse = 1.0 / gamma
+    table = [
+        ((index / 255.0) ** inverse) * 255
+        for index in range(256)
+    ]
+    return image.point(table * 3)

@@ -5,8 +5,43 @@ Custom card decklist helpers for the GUI.
 import json
 import os
 import re
+import sys
 
 import ProxyResolver as proxies
+
+
+def _relative_image_path(image_path):
+    absolute_path = os.path.abspath(image_path)
+    try:
+        return os.path.relpath(absolute_path)
+    except ValueError:
+        return absolute_path
+
+
+def resolve_image_path(image_path):
+    if not image_path:
+        return image_path
+    if os.path.normcase(os.path.basename(image_path)) == "en_cardback.png":
+        bundled_directory = (
+            getattr(sys, "_MEIPASS", None)
+            if getattr(sys, "frozen", False)
+            else os.path.dirname(os.path.abspath(__file__))
+        )
+        bundled_path = os.path.join(bundled_directory, "en_cardback.png")
+        if os.path.isfile(bundled_path):
+            return bundled_path
+    candidates = [
+        os.path.expanduser(image_path),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), image_path),
+        os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            os.path.basename(image_path)
+        )
+    ]
+    for candidate in candidates:
+        if os.path.isfile(candidate):
+            return _relative_image_path(candidate)
+    return image_path
 
 
 def format_custom_line(name, set_code, number, image_path, count=1):
@@ -34,7 +69,7 @@ def format_custom_line(name, set_code, number, image_path, count=1):
     Raises
     ------
     ValueError
-        If the card metadata or copy count is invalid.
+        If the image path or copy count is invalid.
     """
     name = str(name).strip()
     set_code = str(set_code).strip()
@@ -43,14 +78,13 @@ def format_custom_line(name, set_code, number, image_path, count=1):
     image_path = os.fsdecode(os.fspath(image_path))
     if not image_path.strip():
         raise ValueError("A custom card image path is required.")
-    image_path = os.path.abspath(image_path)
+    image_path = _relative_image_path(image_path)
     if count < 1:
         raise ValueError("Custom card count must be greater than zero.")
+    if not name or not set_code or not number:
+        return format_custom_path_line(image_path, count)
     if (
-        not name
-        or not set_code
-        or not number
-        or any(character.isspace() for character in set_code)
+        any(character.isspace() for character in set_code)
         or any(character.isspace() for character in number)
         or "\n" in name
         or "\r" in name
@@ -91,7 +125,7 @@ def format_custom_path_line(image_path, count=1):
     image_path = os.fsdecode(os.fspath(image_path))
     if not image_path.strip():
         raise ValueError("A custom card image path is required.")
-    image_path = os.path.abspath(image_path)
+    image_path = _relative_image_path(image_path)
     if count < 1:
         raise ValueError("Custom card count must be greater than zero.")
     count_prefix = "{} ".format(count) if count > 1 else ""
@@ -201,7 +235,7 @@ def parse_line(line):
 
 def collate_decklist(decklist):
     """
-    Combines repeated cards and updates category totals in a decklist.
+    Removes category headers and combines exact duplicate cards in a decklist.
 
     Parameters
     ----------
@@ -213,58 +247,16 @@ def collate_decklist(decklist):
     str
         Collated decklist text.
     """
-    original_lines = decklist.splitlines()
-    has_trailing_newline = decklist.endswith(("\n", "\r"))
-
     category_header_pattern = re.compile(
         r"^\s*(Pokémon|Pokemon|Trainer|Energy)\s*:\s*\d+\s*$",
         re.IGNORECASE
     )
-    category_order = []
-    category_sections = {}
-    preamble_lines = []
-    current_category = None
-    for line in original_lines:
-        header_match = category_header_pattern.fullmatch(line)
-        if header_match is not None:
-            if current_category is not None:
-                section_lines = category_sections[current_category]["lines"]
-                while section_lines and not section_lines[-1].strip():
-                    section_lines.pop()
-
-            label = header_match.group(1)
-            category = label.casefold().replace("é", "e")
-            section = category_sections.get(category)
-            if section is None:
-                section = {
-                    "label": label,
-                    "count": 0,
-                    "lines": []
-                }
-                category_sections[category] = section
-                category_order.append(category)
-            current_category = category
-            continue
-
-        if current_category is None:
-            preamble_lines.append(line)
-            continue
-
-        parsed = parse_line(line)
-        if parsed is not None:
-            category_sections[current_category]["count"] += parsed[0]
-        category_sections[current_category]["lines"].append(line)
-
-    if category_order:
-        original_lines = list(preamble_lines)
-        for category in category_order:
-            section = category_sections[category]
-            if original_lines and original_lines[-1].strip():
-                original_lines.append("")
-            original_lines.append(
-                "{}: {}".format(section["label"], section["count"])
-            )
-            original_lines.extend(section["lines"])
+    original_lines = [
+        line
+        for line in decklist.splitlines()
+        if category_header_pattern.fullmatch(line) is None
+    ]
+    has_trailing_newline = decklist.endswith(("\n", "\r"))
 
     collated_lines = []
     grouped_cards = {}
@@ -283,7 +275,11 @@ def collate_decklist(decklist):
                 os.path.normcase(os.path.abspath(custom_card["image_path"]))
             )
         else:
-            key = (set_code.casefold(), number.casefold())
+            key = (
+                name.casefold(),
+                set_code.casefold(),
+                number.casefold()
+            )
 
         group = grouped_cards.get(key)
         if group is None:

@@ -15,6 +15,60 @@ from paperSize import PaperSizes
 
 WORKSPACE_VERSION = 1
 
+
+def relative_path(path):
+    """
+    Converts a file-system path to a relative path when possible.
+
+    Parameters
+    ----------
+    path : str
+        File-system path to normalize.
+
+    Returns
+    -------
+    str
+        Relative path, or the original absolute path for a different drive.
+    """
+    path = os.path.expanduser(path)
+    try:
+        return os.path.relpath(os.path.abspath(path))
+    except ValueError:
+        return path
+
+
+def resolve_path(path, base_directory=None):
+    """
+    Resolves a stored relative path without converting existing paths to absolute.
+
+    Parameters
+    ----------
+    path : str
+        Relative or absolute path to resolve.
+    base_directory : str, optional
+        Directory associated with the saved workspace.
+
+    Returns
+    -------
+    str
+        Existing relative path, or the original path if no candidate exists.
+    """
+    if not path:
+        return path
+    if os.path.normcase(os.path.basename(path)) == "en_cardback.png":
+        return "en_cardback.png"
+    candidates = [os.path.expanduser(path)]
+    if base_directory:
+        candidates.append(os.path.join(base_directory, path))
+    gui_directory = os.path.dirname(os.path.abspath(__file__))
+    candidates.append(os.path.join(gui_directory, path))
+    candidates.append(os.path.join(gui_directory, os.path.basename(path)))
+    for candidate in candidates:
+        if os.path.exists(candidate):
+            return relative_path(candidate)
+    return relative_path(path)
+
+
 def serialize_pdf_options(options):
     """
     Converts PDF options into a JSON-compatible dictionary.
@@ -30,7 +84,7 @@ def serialize_pdf_options(options):
         Serialized PDF settings.
     """
     return {
-        "output_file": options.output_file,
+        "output_file": relative_path(options.output_file),
         "cards_per_page": options.cards_per_page,
         "paper": options.paper.name,
         "left_margin": options.left_margin,
@@ -64,7 +118,11 @@ def serialize_pdf_options(options):
         "proxy_text_justification": options.proxy_text_justification,
         "target_dpi": options.target_dpi,
         "print_proxy_text": options.print_proxy_text,
-        "card_back_file": options.card_back_file,
+        "card_back_file": (
+            relative_path(options.card_back_file)
+            if options.card_back_file
+            else None
+        ),
         "autofit": options.autofit
     }
 
@@ -97,6 +155,8 @@ def serialize_border_extension_selections(selections):
             raise ValueError("Border extension selection identifiers are invalid.")
         if not isinstance(enabled, bool):
             raise ValueError("Border extension selections must be boolean.")
+        if set_code.upper() == "CUSTOM":
+            number = relative_path(number)
         serialized.append({
             "decklist_format": decklist_format,
             "set_code": set_code,
@@ -216,9 +276,13 @@ def deserialize_pdf_options(data):
             ),
             "card_back_flip_edge": data.get("card_back_flip_edge", "long")
         }
-        output_file = data["output_file"]
+        output_file = relative_path(data["output_file"])
         orientation = data["orientation"]
-        card_back_file = data["card_back_file"]
+        card_back_file = (
+            relative_path(data["card_back_file"])
+            if data["card_back_file"]
+            else None
+        )
         if not isinstance(output_file, str):
             raise ValueError("Workspace PDF output path must be a string.")
         if orientation not in ("portrait", "landscape"):

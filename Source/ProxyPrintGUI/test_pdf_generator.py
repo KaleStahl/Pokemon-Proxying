@@ -230,14 +230,40 @@ class PDFGeneratorTests(unittest.TestCase):
                 "name": "Custom Proxy Card",
                 "set_code": "HOMEMADE",
                 "number": "07",
-                "image_path": os.path.abspath(image_path),
+                "image_path": os.path.relpath(image_path),
                 "count": 1
             }
         )
         self.assertEqual(
             CustomCards.parse_line(line),
-            (1, "Custom Proxy Card", "CUSTOM", os.path.abspath(image_path))
+            (1, "Custom Proxy Card", "CUSTOM", os.path.relpath(image_path))
         )
+
+    def test_custom_card_without_set_or_number_uses_only_image_path(self):
+        image_path = os.path.join(os.getcwd(), "custom card.png")
+
+        for set_code, number in (
+            ("", "07"),
+            ("HOMEMADE", ""),
+            ("", "")
+        ):
+            line = CustomCards.format_custom_line(
+                "Custom Proxy Card",
+                set_code,
+                number,
+                image_path
+            )
+
+            self.assertEqual(
+                CustomCards.parse_custom_line(line),
+                {
+                    "name": "custom card",
+                    "set_code": "",
+                    "number": "",
+                    "image_path": os.path.relpath(image_path),
+                    "count": 1
+                }
+            )
 
     def test_custom_path_only_line_uses_filename_without_metadata(self):
         image_path = os.path.join(os.getcwd(), "my custom card.png")
@@ -249,7 +275,7 @@ class PDFGeneratorTests(unittest.TestCase):
                 "name": "my custom card",
                 "set_code": "",
                 "number": "",
-                "image_path": os.path.abspath(image_path),
+                "image_path": os.path.relpath(image_path),
                 "count": 1
             }
         )
@@ -278,7 +304,7 @@ class PDFGeneratorTests(unittest.TestCase):
             "5 Pikachu SVI 25\nPokémon\n3 Mew API:pop5-3"
         )
 
-    def test_decklist_collation_merges_category_headers_and_recounts_cards(self):
+    def test_decklist_collation_removes_headers_without_reclassifying_cards(self):
         decklist = (
             "Pokémon: 2\n"
             "1 Pikachu SVI 25\n"
@@ -297,14 +323,29 @@ class PDFGeneratorTests(unittest.TestCase):
 
         self.assertEqual(
             CustomCards.collate_decklist(decklist),
-            "Pokémon: 5\n"
             "3 Pikachu SVI 25\n"
             "1 Eevee SVI 133\n"
-            "1 Charmander SVI 26\n\n"
-            "Trainer: 3\n"
-            "3 Potion SVI 188\n\n"
-            "Energy: 1\n"
+            "\n"
+            "3 Potion SVI 188\n"
+            "\n"
+            "\n"
+            "1 Charmander SVI 26\n"
+            "\n"
+            "\n"
             "1 Lightning Energy SVE 12"
+        )
+
+    def test_decklist_collation_only_merges_exact_standard_cards(self):
+        decklist = (
+            "1 Pikachu SVI 25\n"
+            "2 Pikachu SVI 25\n"
+            "1 Pikachu ex SVI 25"
+        )
+
+        self.assertEqual(
+            CustomCards.collate_decklist(decklist),
+            "3 Pikachu SVI 25\n"
+            "1 Pikachu ex SVI 25"
         )
 
     def test_custom_decklist_collation_merges_same_image_path(self):
@@ -1278,12 +1319,14 @@ class PDFGeneratorTests(unittest.TestCase):
         self.assertEqual(
             persisted_paths,
             [
-                os.path.abspath(paths[2]),
-                os.path.abspath(paths[3]),
-                os.path.abspath(paths[1])
+                Workspace.relative_path(paths[2]),
+                Workspace.relative_path(paths[3]),
+                Workspace.relative_path(paths[1])
             ]
         )
-        app._loadWorkspace.assert_called_once_with(os.path.abspath(paths[2]))
+        app._loadWorkspace.assert_called_once_with(
+            Workspace.relative_path(paths[2])
+        )
 
     def test_enter_generates_preview_but_preserves_decklist_newlines(self):
         app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
@@ -2425,28 +2468,14 @@ class PDFGeneratorTests(unittest.TestCase):
         self.assertEqual(page.getpixel((20, 20)), (248, 248, 248))
         get_print_image.assert_not_called()
 
-    def test_card_search_schedules_debounced_live_searches(self):
+    def test_card_search_does_not_restart_while_explicit_search_is_active(self):
         app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
         app._root = Mock()
-        app._root.after.side_effect = ["search-timer-1", "search-timer-2"]
-        app._card_search_name_var = Mock()
-        app._card_search_name_var.get.return_value = "Pikachu"
-        app._card_search_after_id = None
-        app._card_search_all_results = []
-        app._renderCardSearchResults = Mock()
+        app._card_search_active = True
 
-        app._scheduleCardSearch()
-        app._scheduleCardSearch()
+        app._runCardSearch()
 
-        self.assertEqual(
-            app._root.after.call_args_list,
-            [
-                call(350, app._runScheduledCardSearch),
-                call(350, app._runScheduledCardSearch)
-            ]
-        )
-        app._root.after_cancel.assert_called_once_with("search-timer-1")
-        self.assertEqual(app._card_search_after_id, "search-timer-2")
+        app._root.after.assert_not_called()
 
     def test_card_search_grid_fits_columns_to_available_width(self):
         app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
@@ -2515,7 +2544,14 @@ class PDFGeneratorTests(unittest.TestCase):
                 Image.new("RGB", (300, 300), "white")
             ]
         ) as get_image:
-            results = CardSearch.search_cards("Pika", set_records)
+            progress = []
+            results = CardSearch.search_cards(
+                "Pika",
+                set_records,
+                progress_callback=lambda stage, completed, total: progress.append(
+                    (stage, completed, total)
+                )
+            )
 
         self.assertEqual(
             [call.args for call in fetch.call_args_list],
@@ -2546,6 +2582,8 @@ class PDFGeneratorTests(unittest.TestCase):
             call.kwargs["target_size"] == (240, 336)
             for call in get_image.call_args_list
         ))
+        self.assertIn(("images", 0, 2), progress)
+        self.assertIn(("images", 2, 2), progress)
 
     def test_card_search_sets_keep_ptcgo_codes_by_api_set_id(self):
         sets_by_code = {
@@ -2767,7 +2805,38 @@ class PDFGeneratorTests(unittest.TestCase):
         options = PDFOptions()
 
         self.assertEqual(os.path.basename(options.card_back_file), "en_cardback.png")
-        self.assertEqual(os.path.dirname(options.card_back_file), GUI_DIR)
+        self.assertFalse(os.path.isabs(options.card_back_file))
+        self.assertEqual(options.card_back_file, "en_cardback.png")
+
+    def test_default_card_back_resolves_from_different_working_directory(self):
+        original_directory = os.getcwd()
+        try:
+            os.chdir(os.path.dirname(GUI_DIR))
+            resolved_path = CustomCards.resolve_image_path("en_cardback.png")
+        finally:
+            os.chdir(original_directory)
+
+        self.assertFalse(os.path.isabs(
+            Workspace.resolve_path(resolved_path)
+        ))
+        self.assertTrue(os.path.isfile(resolved_path))
+
+    def test_bundled_card_back_keeps_relative_workspace_path(self):
+        absolute_path = os.path.join(GUI_DIR, "en_cardback.png")
+
+        self.assertEqual(
+            Workspace.resolve_path(absolute_path),
+            "en_cardback.png"
+        )
+        self.assertEqual(
+            Workspace.serialize_pdf_options(
+                PDFOptions(card_back_file=absolute_path)
+            )["card_back_file"],
+            os.path.relpath(absolute_path)
+        )
+        self.assertTrue(os.path.isfile(
+            CustomCards.resolve_image_path("en_cardback.png")
+        ))
 
     def test_card_back_flip_edge_mirrors_positions_by_page_orientation(self):
         cases = (

@@ -6,10 +6,13 @@ Last Updated on 2026-12-21 by Kale Stahl
 
 import json
 import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
+
 from PIL import Image, ImageDraw
 import ProxyResolver as proxies
 
 CARD_SEARCH_PAGE_SIZE = 250
+CARD_SEARCH_IMAGE_WORKERS = 8
 
 
 def get_sets():
@@ -51,7 +54,7 @@ def get_sets():
     )
 
 
-def search_cards(name_fragment, set_records):
+def search_cards(name_fragment, set_records, progress_callback=None):
     """
     Searches the card API and prepares matching cards for display.
 
@@ -61,6 +64,8 @@ def search_cards(name_fragment, set_records):
         Card-name fragment to search for.
     set_records : list of dict
         Available card-set records.
+    progress_callback : callable, optional
+        Receives a stage, completed count, and total count.
 
     Returns
     -------
@@ -89,6 +94,8 @@ def search_cards(name_fragment, set_records):
             CARD_SEARCH_PAGE_SIZE
         )
         api_cards.extend(page_cards)
+        if progress_callback is not None:
+            progress_callback("query", len(api_cards), 0)
         if len(page_cards) < CARD_SEARCH_PAGE_SIZE:
             break
         page += 1
@@ -104,8 +111,7 @@ def search_cards(name_fragment, set_records):
         if name_fragment.casefold() in str(card.get("name", "")).casefold()
     ]
 
-    results = []
-    for card in cards:
+    def prepare_result(card):
         image_urls = card.get("images") or {}
         image_url = (
             image_urls.get("small")
@@ -151,13 +157,31 @@ def search_cards(name_fragment, set_records):
             )
 
         api_set_id = (card.get("set") or {}).get("id")
-        results.append({
+        return {
             "card": card,
             "set_record": set_records_by_api_id.get(api_set_id),
             "thumbnail": thumbnail,
             "preview_image": preview_image,
             "image_error": image_error
-        })
+        }
+
+    results = []
+    total = len(cards)
+    completed = 0
+    if progress_callback is not None:
+        progress_callback("images", completed, total)
+    with ThreadPoolExecutor(max_workers=CARD_SEARCH_IMAGE_WORKERS) as executor:
+        futures = {
+            executor.submit(prepare_result, card): index
+            for index, card in enumerate(cards)
+        }
+        prepared_results = [None] * total
+        for future in as_completed(futures):
+            prepared_results[futures[future]] = future.result()
+            completed += 1
+            if progress_callback is not None:
+                progress_callback("images", completed, total)
+        results.extend(prepared_results)
 
     return results
 

@@ -3,7 +3,7 @@
   "decklist": "Pokémon: 9\n1 Rayquaza ex DF 97\n1 Rayquaza ex DX 102\n1 Scizor ex UF 108\n1 Eevee MD 62\n1 Azelf LV.X LA 140\n1 Flygon LV.X RR 105\n1 Kingdra HP 10\n1 Baltoy GE 60\n1 Jolteon Star PK 101\n\nTrainer: 0\n\nEnergy: 0",
   "decklist_format": "Limitless",
   "pdf_options": {
-    "output_file": "C:/Users/kales/OneDrive/Documents/_repos/Pokemon-Proxying/Source/ProxyPrintGUI/WorkspaceExample.pdf",
+    "output_file": "WorkspaceExample.pdf",
     "cards_per_page": 9,
     "paper": "Letter",
     "left_margin": 27.0,
@@ -37,7 +37,7 @@
     "proxy_text_justification": "center",
     "target_dpi": 600,
     "print_proxy_text": true,
-    "card_back_file": "C:/Users/kales/OneDrive/Documents/_repos/Pokemon-Proxying/Source/ProxyPrintGUI/en_cardback.png",
+    "card_back_file": "en_cardback.png",
     "autofit": true
   },
   "border_extension_selections": []

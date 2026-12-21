@@ -21,9 +21,8 @@ from tkinter import messagebox
 from PIL import ImageTk
 from reportlab.lib.units import inch
 
-_source_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-if _source_dir not in sys.path:
-    sys.path.insert(0, _source_dir)
+_module_dir = os.path.dirname(os.path.abspath(__file__))
+_source_dir = os.path.dirname(_module_dir)
 import ProxyResolver as proxies
 import CardSearch
 import CustomCards
@@ -73,7 +72,7 @@ class UserInterface:
         self._card_search_selected_cards = {}
         self._card_search_hover_window = None
         self._card_search_hover_photo = None
-        self._card_search_after_id = None
+        self._card_search_progress = queue.Queue()
         self._border_extension_window = None
         self._api_key_menu = None
         self._workspace_file = None
@@ -97,8 +96,17 @@ class UserInterface:
         None.
 
         """
-        from os import startfile
-        startfile("README.txt")
+        if getattr(sys, "frozen", False):
+            readme_path = os.path.join(
+                getattr(sys, "_MEIPASS", _module_dir),
+                "README.txt"
+            )
+        else:
+            readme_path = os.path.join(
+                os.path.dirname(_source_dir),
+                "README.txt"
+            )
+        os.startfile(readme_path)
         return None
     
     def uxGithub(self):
@@ -261,11 +269,11 @@ class UserInterface:
             return None
 
         if decklist_format not in (proxies.LIMITLESS_FORMAT, proxies.PTCGO_FORMAT):
-            messagebox.showwarning("Unsupported format", "Choose a supported decklist format.")
+            messagebox.showwarning("Unsupported format", "Choose a supported decklist format. If your decklist format is currently unsupported, open a feature request.")
             return None
 
         if self._generation_active:
-            messagebox.showwarning("Generation in progress", "Wait for the current generation to finish.")
+            messagebox.showwarning("Generation in progress", "Wait for the current generation to finish. (I'm bad at parallelization...)")
             return None
 
         if not fetch_only and not self._readPDFOptions():
@@ -504,10 +512,10 @@ class UserInterface:
         popup.geometry("560x380")
         popup.transient(self._root)
         popup.columnconfigure(0, weight=1)
-        popup.rowconfigure(1, weight=1)
+        popup.rowconfigure(2, weight=1)
         ttk.Label(
             popup,
-            text="Failed to fetch:",
+            text="Failed to fetch the following:",
             wraplength=520
         ).grid(row=0, column=0, padx=12, pady=10, sticky="w")
 
@@ -558,7 +566,7 @@ class UserInterface:
 
         """
         if self._generation_active:
-            messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing the decklist.")
+            messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing the decklist. (I'm bad at parallelization...)")
             return None
 
         popup = tk.Toplevel(self._root)
@@ -594,12 +602,12 @@ class UserInterface:
             if self._generation_active:
                 messagebox.showinfo(
                     "Generation in progress",
-                    "Wait for generation to finish before changing the decklist."
+                    "Wait for generation to finish before changing the decklist. (I'm bad at parallelization...)"
                 )
                 return
             imported = decklist_input.get("1.0", "end-1c").strip()
             if not imported:
-                messagebox.showwarning("Empty decklist", "Paste a decklist before importing.")
+                messagebox.showwarning("Empty decklist", "Paste a decklist before importing. I can't read your mind!")
                 return
 
             existing = self._decklist.get("1.0", "end-1c").strip()
@@ -836,7 +844,7 @@ class UserInterface:
         if self._generation_active:
             messagebox.showinfo(
                 "Generation in progress",
-                "Wait for generation to finish before changing the decklist."
+                "Wait for generation to finish before changing the decklist. (I'm bad at parallelization...)"
             )
             return None
 
@@ -903,7 +911,7 @@ class UserInterface:
                 )
             )
             if path:
-                image_path_var.set(path)
+                image_path_var.set(Workspace.relative_path(path))
 
         ttk.Button(fields, text="Browse...", command=browse_image).grid(
             row=3,
@@ -918,22 +926,19 @@ class UserInterface:
             if self._generation_active:
                 messagebox.showinfo(
                     "Generation in progress",
-                    "Wait for generation to finish before changing the decklist."
+                    "Wait for generation to finish before changing the decklist. (I'm bad at parallelization...)"
                 )
                 return
             image_path = image_path_var.get().strip()
             if not all((
-                name_var.get().strip(),
-                set_var.get().strip(),
-                number_var.get().strip(),
                 image_path
             )):
                 messagebox.showwarning(
                     "Custom card",
-                    "Enter a name, set, number, and card image."
+                    "Enter a card image."
                 )
                 return
-            image_path = os.path.abspath(image_path)
+            image_path = Workspace.relative_path(image_path)
             if not os.path.isfile(image_path):
                 messagebox.showerror(
                     "Custom card",
@@ -1076,7 +1081,7 @@ class UserInterface:
 
         """
         if self._generation_active:
-            messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing the decklist.")
+            messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing the decklist. (I'm bad at parallelization...)")
             return None
 
         if self._card_search_popup is not None:
@@ -1086,7 +1091,7 @@ class UserInterface:
             self._card_search_popup = None
 
         if self._card_search_active:
-            messagebox.showinfo("Card search", "Wait for the current card search to finish.")
+            messagebox.showinfo("Card search", "Wait for the current card search to finish. (I'm bad at parallelization...)")
             return None
 
         if self._card_search_sets is None:
@@ -1131,10 +1136,6 @@ class UserInterface:
             set_labels.append(label)
         self._card_search_set_var = tk.StringVar(master=popup, value="All sets")
         self._card_search_name_var = tk.StringVar(master=popup)
-        self._card_search_name_var.trace_add(
-            "write",
-            self._scheduleCardSearch
-        )
         name_entry = ttk.Entry(
             search_bar,
             textvariable=self._card_search_name_var
@@ -1147,14 +1148,33 @@ class UserInterface:
             state="readonly",
             width=28
         )
-        self._card_search_set_combo.grid(row=0, column=1)
+        self._card_search_set_combo.grid(row=0, column=1, padx=(0, 8))
         self._card_search_set_combo.bind(
             "<<ComboboxSelected>>",
             self._filterCardSearchResults
         )
+        self._card_search_button = ttk.Button(
+            search_bar,
+            text="Search",
+            command=self._runCardSearch
+        )
+        self._card_search_button.grid(row=0, column=2)
+        self._card_search_progress_bar = ttk.Progressbar(
+            search_bar,
+            mode="indeterminate"
+        )
+        self._card_search_progress_bar.grid(
+            row=1,
+            column=0,
+            columnspan=3,
+            pady=(8, 0),
+            sticky="ew"
+        )
+        self._card_search_progress_bar.grid_remove()
+        name_entry.bind("<Return>", lambda _event: self._runCardSearch())
 
         results_panel = ttk.Frame(popup)
-        results_panel.grid(row=1, column=0, padx=12, pady=(0, 8), sticky="nsew")
+        results_panel.grid(row=2, column=0, padx=12, pady=(0, 8), sticky="nsew")
         results_panel.columnconfigure(0, weight=1)
         results_panel.rowconfigure(0, weight=1)
         results_canvas = tk.Canvas(results_panel, highlightthickness=0)
@@ -1181,7 +1201,7 @@ class UserInterface:
 
         selected_panel = ttk.LabelFrame(popup, text="Selected cards")
         selected_panel.grid(
-            row=2,
+            row=3,
             column=0,
             padx=12,
             pady=(0, 8),
@@ -1211,7 +1231,7 @@ class UserInterface:
         )
 
         dialog_buttons = ttk.Frame(popup)
-        dialog_buttons.grid(row=3, column=0, padx=12, pady=(0, 12), sticky="e")
+        dialog_buttons.grid(row=4, column=0, padx=12, pady=(0, 12), sticky="e")
         ttk.Button(
             dialog_buttons,
             text="Cancel",
@@ -1224,7 +1244,6 @@ class UserInterface:
             state="disabled"
         )
         self._card_search_add_button.grid(row=0, column=1)
-        self._bindEnterToButton(popup, self._card_search_add_button)
         popup.protocol("WM_DELETE_WINDOW", lambda: self._closeCardSearch(popup))
         self._card_search_all_results = []
         self._refreshCardSearchSelection()
@@ -1233,7 +1252,7 @@ class UserInterface:
 
     def _closeCardSearch(self, popup):
         """
-        Closes the card search popup window if it is currently open, cancelling any scheduled searches and clearing the selection.
+        Closes the card search popup window if it is currently open and clears the selection.
 
         Parameters
         ----------
@@ -1247,54 +1266,13 @@ class UserInterface:
         """
         if popup is self._card_search_popup:
             self._card_search_popup = None
-        if self._card_search_after_id is not None:
-            self._root.after_cancel(self._card_search_after_id)
-            self._card_search_after_id = None
         self._hideCardSearchPreview()
         self._card_search_selected_cards = {}
+        self._card_search_active = False
+        if hasattr(self, "_card_search_progress_bar"):
+            self._card_search_progress_bar.stop()
         popup.destroy()
         return None
-
-    def _scheduleCardSearch(self, *_args):
-        """
-        Schedules a card search to be executed after a short delay, cancelling any previously scheduled searches.
-
-        Parameters
-        ----------
-        *_args : tuple
-            Optional arguments passed by the event triggering the search.
-
-        Returns
-        -------
-        None
-
-        """
-        if self._card_search_after_id is not None:
-            self._root.after_cancel(self._card_search_after_id)
-            self._card_search_after_id = None
-
-        if not self._card_search_name_var.get().strip():
-            self._card_search_all_results = []
-            self._renderCardSearchResults([])
-            return None
-
-        self._card_search_after_id = self._root.after(
-            350,
-            self._runScheduledCardSearch
-        )
-        return None
-
-    def _runScheduledCardSearch(self):
-        """
-        Executes the scheduled card search immediately, resetting the scheduled search ID.
-
-        Returns
-        -------
-        None
-
-        """
-        self._card_search_after_id = None
-        return self._runCardSearch()
 
     def _runCardSearch(self):
         """
@@ -1305,9 +1283,6 @@ class UserInterface:
         None
 
         """
-        if self._card_search_after_id is not None:
-            self._root.after_cancel(self._card_search_after_id)
-            self._card_search_after_id = None
         if self._card_search_active:
             return None
 
@@ -1319,12 +1294,25 @@ class UserInterface:
         self._card_search_all_results = []
         self._renderCardSearchResults([])
         self._card_search_active = True
+        self._card_search_button.configure(state="disabled")
+        self._card_search_progress_bar.configure(
+            mode="indeterminate",
+            maximum=1,
+            value=0
+        )
+        self._card_search_progress_bar.grid()
+        self._card_search_progress_bar.start(10)
 
         def search():
             try:
                 results = CardSearch.search_cards(
                     name_fragment,
-                    self._card_search_sets
+                    self._card_search_sets,
+                    progress_callback=lambda stage, completed, total: (
+                        self._card_search_progress.put(
+                            (stage, completed, total)
+                        )
+                    )
                 )
                 self._card_search_results.put(
                     (popup, name_fragment, results, None)
@@ -1347,6 +1335,30 @@ class UserInterface:
         None
 
         """
+        if self._card_search_popup is None:
+            self._card_search_active = False
+            return None
+        while True:
+            try:
+                stage, completed, total = (
+                    self._card_search_progress.get_nowait()
+                )
+            except queue.Empty:
+                break
+            self._card_search_progress_bar.stop()
+            if total > 0:
+                self._card_search_progress_bar.configure(
+                    mode="determinate",
+                    maximum=total,
+                    value=completed
+                )
+            else:
+                self._card_search_progress_bar.configure(
+                    mode="indeterminate",
+                    maximum=1,
+                    value=0
+                )
+                self._card_search_progress_bar.start(10)
         try:
             popup, name_fragment, results, error = (
                 self._card_search_results.get_nowait()
@@ -1358,23 +1370,12 @@ class UserInterface:
         self._card_search_active = False
         if popup is not self._card_search_popup:
             return None
+        self._card_search_button.configure(state="normal")
+        self._card_search_progress_bar.stop()
+        self._card_search_progress_bar.grid_remove()
         current_fragment = self._card_search_name_var.get().strip()
         if name_fragment != current_fragment:
-            if self._card_search_after_id is not None:
-                self._root.after_cancel(self._card_search_after_id)
-                self._card_search_after_id = None
-            if current_fragment:
-                self._card_search_after_id = self._root.after(
-                    0,
-                    self._runScheduledCardSearch
-                )
-            else:
-                self._card_search_all_results = []
-                self._renderCardSearchResults([])
             return None
-        if self._card_search_after_id is not None:
-            self._root.after_cancel(self._card_search_after_id)
-            self._card_search_after_id = None
         if error is not None:
             self._card_search_all_results = []
             self._renderCardSearchResults([])
@@ -1629,7 +1630,7 @@ class UserInterface:
 
         """
         if self._generation_active:
-            messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing the decklist.")
+            messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing the decklist. (I'm bad at parallelization...)")
             return None
 
         set_code = self._decklistSetCode(card, set_record)
@@ -1780,7 +1781,7 @@ class UserInterface:
         if self._generation_active:
             messagebox.showinfo(
                 "Generation in progress",
-                "Wait for generation to finish before changing the decklist."
+                "Wait for generation to finish before changing the decklist. (I'm bad at parallelization...)"
             )
             return None
 
@@ -1880,13 +1881,13 @@ class UserInterface:
         if self._generation_active:
             messagebox.showinfo(
                 "Images are being fetched",
-                "Wait for image fetching to finish before generating a preview. (I'm bad at parallelizing sorry...)"
+                "Wait for image fetching to finish before generating a preview. (I'm bad at parallelization...)"
             )
             return None
 
         decklist = self._decklist.get("1.0", "end-1c").strip()
         if not decklist:
-            messagebox.showwarning("Empty decklist", "There are no cards to preview.")
+            messagebox.showwarning("Empty decklist", "There are no cards to preview. It's technically already done!")
             return None
         decklist_format = self._decklist_format.get()
         if not self._readPDFOptions():
@@ -2384,11 +2385,12 @@ class UserInterface:
         seen_paths = set()
         for path in workspaces:
             absolute_path = os.path.abspath(os.path.expanduser(path))
+            relative_path = Workspace.relative_path(absolute_path)
             normalized_path = os.path.normcase(absolute_path)
             if normalized_path in seen_paths:
                 continue
             seen_paths.add(normalized_path)
-            recent_workspaces.append(absolute_path)
+            recent_workspaces.append(relative_path)
         return recent_workspaces[:3]
 
     def _saveRecentWorkspaces(self):
@@ -2425,13 +2427,14 @@ class UserInterface:
         None
         """
         absolute_path = os.path.abspath(os.path.expanduser(path))
+        relative_path = Workspace.relative_path(absolute_path)
         normalized_path = os.path.normcase(absolute_path)
         recent_workspaces = [
             recent_path
             for recent_path in getattr(self, "_recent_workspaces", [])
-            if os.path.normcase(recent_path) != normalized_path
+            if os.path.normcase(os.path.abspath(recent_path)) != normalized_path
         ]
-        self._recent_workspaces = [absolute_path] + recent_workspaces[:2]
+        self._recent_workspaces = [relative_path] + recent_workspaces[:2]
         self._saveRecentWorkspaces()
         self._refreshRecentWorkspaceMenu()
         return None
@@ -2512,6 +2515,7 @@ class UserInterface:
         )
         if not path:
             return False
+        path = Workspace.relative_path(path)
         if self._writeWorkspace(path):
             self._workspace_file = path
             self._updateWindowTitle()
@@ -2537,7 +2541,7 @@ class UserInterface:
         decklist = self._decklist.get("1.0", "end-1c").strip()
         decklist_format = self._decklist_format.get()
         if decklist_format not in (proxies.LIMITLESS_FORMAT, proxies.PTCGO_FORMAT):
-            messagebox.showwarning("Unsupported format", "Choose a supported decklist format.")
+            messagebox.showwarning("Unsupported format", "Choose a supported decklist format. If you need another format, open a feature request.")
             return False
         if not self._readPDFOptions():
             return False
@@ -2589,6 +2593,7 @@ class UserInterface:
         if not path:
             return None
 
+        path = Workspace.relative_path(path)
         return self._loadWorkspace(path)
 
     def _loadWorkspace(self, path):
@@ -2612,12 +2617,18 @@ class UserInterface:
             )
             return None
 
+        path = Workspace.relative_path(path)
         try:
             manifest = Workspace.read_workspace(path)
             decklist_format = manifest["decklist_format"]
             if decklist_format not in (proxies.LIMITLESS_FORMAT, proxies.PTCGO_FORMAT):
                 raise ValueError("Workspace uses an unsupported decklist format.")
             options = Workspace.deserialize_pdf_options(manifest["pdf_options"])
+            workspace_directory = os.path.dirname(os.path.abspath(path))
+            options.card_back_file = Workspace.resolve_path(
+                options.card_back_file,
+                workspace_directory
+            )
             border_extension_selections = (
                 Workspace.deserialize_border_extension_selections(
                     manifest.get("border_extension_selections", [])
@@ -2626,7 +2637,9 @@ class UserInterface:
             self._pdf_generator.get_page_layout(options)
             if options.card_backs and (
                 not options.card_back_file
-                or not os.path.isfile(options.card_back_file)
+                or not os.path.isfile(
+                    CustomCards.resolve_image_path(options.card_back_file)
+                )
             ):
                 raise ValueError(
                     "The workspace card-back image cannot be found: {}".format(
@@ -3038,6 +3051,7 @@ class UserInterface:
         )
         if not output_file:
             return None
+        output_file = Workspace.relative_path(output_file)
         self._pdf_options.output_file = output_file
         return self._startGeneration(output_file)
 
@@ -3470,6 +3484,16 @@ class UserInterface:
         )
         card_back_flip_edge = self._card_back_flip_edge_var.get().lower()
         card_back_file = self._card_back_file_var.get().strip() or None
+        if card_back_file:
+            card_back_file = Workspace.relative_path(card_back_file)
+            card_back_file = Workspace.resolve_path(
+                card_back_file,
+                (
+                    os.path.dirname(os.path.abspath(self._workspace_file))
+                    if self._workspace_file
+                    else None
+                )
+            )
 
         numeric_values = (
             left_margin,
@@ -3530,7 +3554,10 @@ class UserInterface:
         if card_back_flip_edge not in ("long", "short"):
             raise ValueError("Card backs must flip on the long or short edge.")
         if self._card_backs_var.get() and (
-            not card_back_file or not os.path.isfile(card_back_file)
+            not card_back_file
+            or not os.path.isfile(
+                CustomCards.resolve_image_path(card_back_file)
+            )
         ):
             raise ValueError(
                 "Choose an existing card-back image or turn off card backs."
@@ -4047,7 +4074,7 @@ class UserInterface:
             filetypes=(("Image files", "*.png *.jpg *.jpeg *.bmp"), ("All files", "*.*"))
         )
         if path:
-            self._card_back_file_var.set(path)
+            self._card_back_file_var.set(Workspace.relative_path(path))
         return None
 
     def uxLayout(self):

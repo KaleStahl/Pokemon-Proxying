@@ -4,15 +4,10 @@ Created on 2026-08-24 by Kale Stahl
 Last Updated on 2026-12-20 by Kale Stahl
 '''
 
-import os
-
 from reportlab.lib.units import inch
 from paperSize import PaperSizes
 
-DEFAULT_CARD_BACK_FILE = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)),
-    "en_cardback.png"
-)
+DEFAULT_CARD_BACK_FILE = "en_cardback.png"
 
 class PDFOptions:
     '''
