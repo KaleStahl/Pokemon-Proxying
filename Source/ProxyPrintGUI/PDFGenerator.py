@@ -690,15 +690,17 @@ class PDFGenerator:
         if max_size is not None:
             if len(max_size) != 2 or any(size <= 0 for size in max_size):
                 raise ValueError("Preview image dimensions must be greater than zero.")
-            image.thumbnail(max_size, Image.LANCZOS)
         if extend_corners is None:
             extend_corners = proxies.has_square_cropped_corners(image)
         if extend_corners:
+            points_per_pixel = min(
+                options.card_width / image.width,
+                options.card_height / image.height
+            )
             target_border_width = (
                 proxies.CARD_BORDER_WIDTH_MM
                 * mm
-                * image.width
-                / options.card_width
+                / points_per_pixel
             )
             image = proxies.extend_card_corners(image, target_border_width)
         alpha = image.getchannel("A") if "A" in image.getbands() else None
@@ -722,6 +724,8 @@ class PDFGenerator:
             )
         if alpha is not None:
             image.putalpha(alpha)
+        if max_size is not None:
+            image.thumbnail(max_size, Image.LANCZOS)
         return image
 
     @staticmethod

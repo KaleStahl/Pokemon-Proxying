@@ -66,6 +66,7 @@ class UserInterface:
         self._border_extension_window = None
         self._api_key_menu = None
         self._workspace_file = None
+        self._save_before_exit_var = tk.BooleanVar(master=self._root, value=False)
         self._new_workspace_after_pdf = False
         self._close_after_pdf_save = False
         self._last_saved_workspace_state = None
@@ -100,8 +101,23 @@ class UserInterface:
         webbrowser.open_new("https://github.com/KaleStahl/Pokemon-Proxying")
         return None
 
+    def _updateWindowTitle(self):
+        title = "ProxyPrintGUI"
+        workspace_file = getattr(self, "_workspace_file", None)
+        if workspace_file:
+            workspace_name = os.path.splitext(
+                os.path.basename(os.path.normpath(workspace_file))
+            )[0]
+            if workspace_name:
+                title = "{}-{}".format(title, workspace_name)
+        self._root.title(title)
+
     def onClose(self, window):
-        if self._workspaceHasUnsavedChanges():
+        save_before_exit = getattr(self, "_save_before_exit_var", None)
+        if (
+            (save_before_exit is None or save_before_exit.get())
+            and self._workspaceHasUnsavedChanges()
+        ):
             choice = self._promptSaveChoice(
                 "Exit",
                 "Save changes before exiting?"
@@ -183,6 +199,8 @@ class UserInterface:
         self._generation_progress_bar.grid()
         self._fetch_images_button.config(state="disabled")
         self._generate_preview_button.config(state="disabled")
+        self._export_pdf_button.config(state="disabled")
+        self._open_pdf_button.config(state="disabled")
         self._decklist.configure(state="disabled")
         self._decklist_format_combobox.configure(state="disabled")
         self._import_decklist_button.config(state="disabled")
@@ -283,6 +301,8 @@ class UserInterface:
         self._close_after_pdf_save = False
         self._fetch_images_button.config(state="normal")
         self._generate_preview_button.config(state="normal")
+        self._export_pdf_button.config(state="normal")
+        self._open_pdf_button.config(state="normal")
         self._decklist.configure(state="normal")
         self._decklist_format_combobox.configure(state="readonly")
         self._import_decklist_button.config(state="normal")
@@ -368,13 +388,15 @@ class UserInterface:
             if on_close is not None:
                 on_close()
 
-        ttk.Button(popup, text="Close", command=close_popup).grid(
+        close_button = ttk.Button(popup, text="Close", command=close_popup)
+        close_button.grid(
             row=2,
             column=0,
             columnspan=2,
             padx=12,
             pady=(0, 12)
         )
+        self._bindEnterToButton(popup, close_button)
         popup.protocol("WM_DELETE_WINDOW", close_popup)
         popup.grab_set()
         return None
@@ -712,10 +734,12 @@ class UserInterface:
             column=1,
             padx=(0, 8)
         )
-        ttk.Button(buttons, text="Add Card", command=add_card).grid(
+        add_button = ttk.Button(buttons, text="Add Card", command=add_card)
+        add_button.grid(
             row=0,
             column=2
         )
+        self._bindEnterToButton(popup, add_button)
         popup.protocol("WM_DELETE_WINDOW", close_popup)
         return None
 
@@ -900,6 +924,7 @@ class UserInterface:
             state="disabled"
         )
         self._card_search_add_button.grid(row=0, column=1)
+        self._bindEnterToButton(popup, self._card_search_add_button)
         popup.protocol("WM_DELETE_WINDOW", lambda: self._closeCardSearch(popup))
         self._card_search_all_results = []
         self._refreshCardSearchSelection()
@@ -1600,9 +1625,11 @@ class UserInterface:
 
         buttons = ttk.Frame(popup)
         buttons.grid(row=3, column=0, padx=12, pady=(0, 12), sticky="e")
-        ttk.Button(buttons, text="Apply", command=apply_selections).grid(
+        apply_button = ttk.Button(buttons, text="Apply", command=apply_selections)
+        apply_button.grid(
             row=0, column=0, padx=(0, 6)
         )
+        self._bindEnterToButton(popup, apply_button)
         ttk.Button(buttons, text="Cancel", command=close_popup).grid(
             row=0, column=1
         )
@@ -1664,6 +1691,7 @@ class UserInterface:
             return False
         if self._writeWorkspace(path):
             self._workspace_file = path
+            self._updateWindowTitle()
             return True
         return False
 
@@ -1748,6 +1776,7 @@ class UserInterface:
             border_extension_selections
         )
         self._workspace_file = path
+        self._updateWindowTitle()
         self._fetched_decklist = None
         self._fetched_decklist_format = None
         self._clearPreview()
@@ -1895,6 +1924,7 @@ class UserInterface:
         self._setPDFOptionVariables()
         self._pdf_generator.clear_border_extension_overrides()
         self._workspace_file = None
+        self._updateWindowTitle()
         self._new_workspace_after_pdf = False
         self._fetched_decklist = None
         self._fetched_decklist_format = None
@@ -1940,9 +1970,11 @@ class UserInterface:
                 "The API key is active for this session and was not saved to disk."
             )
 
-        ttk.Button(popup, text="Apply", command=save_key).grid(
+        apply_button = ttk.Button(popup, text="Apply", command=save_key)
+        apply_button.grid(
             row=2, column=0, padx=12, pady=(8, 12), sticky="e"
         )
+        self._bindEnterToButton(popup, apply_button)
         entry.focus_set()
         return None
 
@@ -1955,7 +1987,29 @@ class UserInterface:
         None.
 
         """
-        return self._startGeneration(self._pdf_options.output_file)
+        output_file = self._getPDFOutputPath()
+        if self._workspace_file:
+            self._pdf_options.output_file = output_file
+        return self._startGeneration(output_file)
+
+    def _getPDFOutputPath(self):
+        if self._workspace_file:
+            return os.path.splitext(self._workspace_file)[0] + ".pdf"
+        return self._pdf_options.output_file
+
+    def uxOpenPDF(self):
+        output_file = self._getPDFOutputPath()
+        if not output_file or not os.path.isfile(output_file):
+            messagebox.showwarning(
+                "PDF not found",
+                "Export the PDF before opening it."
+            )
+            return None
+        try:
+            os.startfile(os.path.abspath(output_file))
+        except OSError as error:
+            messagebox.showerror("Could not open PDF", str(error))
+        return None
 
     def uxSavePDFAs(self):
         """
@@ -2627,11 +2681,13 @@ class UserInterface:
 
         buttons = ttk.Frame(popup)
         buttons.grid(row=11, column=0, columnspan=2, padx=12, pady=(8, 12), sticky="e")
-        ttk.Button(
+        apply_button = ttk.Button(
             buttons,
             text="Apply",
             command=lambda: self._applyAdvancedPDFOptions(popup)
-        ).grid(row=0, column=0, padx=4)
+        )
+        apply_button.grid(row=0, column=0, padx=4)
+        self._bindEnterToButton(popup, apply_button)
         ttk.Button(
             buttons,
             text="Cancel",
@@ -2761,7 +2817,7 @@ class UserInterface:
         """
         self._root.geometry("1180x820")
         self._root.minsize(1040, 720)
-        self._root.title("ProxyPrintGUI")
+        self._updateWindowTitle()
         self._root.update()
         self._root.protocol("WM_DELETE_WINDOW",lambda: self.onClose(self._root))
         self._root.columnconfigure(0, weight=1, minsize=460)
@@ -2998,16 +3054,42 @@ class UserInterface:
         )
         preview_panel.columnconfigure(0, weight=1)
         preview_panel.rowconfigure(1, weight=1)
+        pdf_button_panel = ttk.Frame(preview_panel)
+        pdf_button_panel.grid(row=0, column=0, padx=8, pady=(8, 0), sticky="ew")
+        pdf_button_panel.columnconfigure(0, weight=1)
+        pdf_button_panel.columnconfigure(1, weight=1)
         self._generate_preview_button = ttk.Button(
-            preview_panel,
+            pdf_button_panel,
             text="Generate Preview",
             command=self.uxGeneratePreview
         )
         self._generate_preview_button.grid(
             row=0,
             column=0,
-            padx=8,
-            pady=(8, 0),
+            padx=(0, 4),
+            sticky="ew"
+        )
+        self._export_pdf_button = ttk.Button(
+            pdf_button_panel,
+            text="Export PDF",
+            command=self.uxSavePDF
+        )
+        self._export_pdf_button.grid(
+            row=0,
+            column=1,
+            padx=4,
+            sticky="ew"
+        )
+        pdf_button_panel.columnconfigure(2, weight=1)
+        self._open_pdf_button = ttk.Button(
+            pdf_button_panel,
+            text="Open PDF",
+            command=self.uxOpenPDF
+        )
+        self._open_pdf_button.grid(
+            row=0,
+            column=2,
+            padx=(4, 0),
             sticky="ew"
         )
         preview_view = ttk.Frame(preview_panel)
@@ -3117,7 +3199,8 @@ class UserInterface:
         self._fileMenu = tk.Menu(self._menuBar, tearoff=0)
         self._fileMenu.add_command(
             label="New Workspace",
-            command=self.uxNewWorkspace
+            command=self.uxNewWorkspace,
+            accelerator="Ctrl+N"
         )
         self._fileMenu.add_separator()
         self._fileMenu.add_command(
@@ -3126,11 +3209,13 @@ class UserInterface:
         )
         self._fileMenu.add_command(
             label="Save Workspace",
-            command=self.uxSaveWorkspace
+            command=self.uxSaveWorkspace,
+            accelerator="Ctrl+S"
         )
         self._fileMenu.add_command(
             label="Save Workspace As...",
-            command=self.uxSaveWorkspaceAs
+            command=self.uxSaveWorkspaceAs,
+            accelerator="Ctrl+Shift+S"
         )
         self._fileMenu.add_separator()
         self._fileMenu.add_command(label="Save PDF", command=self.uxSavePDF)
@@ -3148,6 +3233,11 @@ class UserInterface:
         self._optionsMenu.add_command(
             label="Select Cards for Corner Extension...",
             command=self.uxSelectBorderExtensions
+        )
+        self._optionsMenu.add_separator()
+        self._optionsMenu.add_checkbutton(
+            label="Save Before Exit",
+            variable=self._save_before_exit_var
         )
         self._optionsMenu.add_separator()
         self._optionsMenu.add_command(
@@ -3174,5 +3264,49 @@ class UserInterface:
         self._menuBar.add_cascade(label="Help", menu=self._helpMenu)
 
         self._root.config(menu=self._menuBar)
+        self._root.bind_all(
+            "<Control-n>",
+            lambda _event: self._invokeKeyboardCommand(self.uxNewWorkspace),
+            add="+"
+        )
+        self._root.bind_all(
+            "<Control-s>",
+            lambda _event: self._invokeKeyboardCommand(self.uxSaveWorkspace),
+            add="+"
+        )
+        self._root.bind_all(
+            "<Control-Shift-S>",
+            lambda _event: self._invokeKeyboardCommand(self.uxSaveWorkspaceAs),
+            add="+"
+        )
+        self._root.bind_all("<Return>", self._handleReturnKey, add="+")
 
         return None
+
+    def _invokeKeyboardCommand(self, command):
+        command()
+        return "break"
+
+    def _handleReturnKey(self, event):
+        widget = event.widget
+        if (
+            widget is getattr(self, "_decklist", None)
+            or widget is getattr(self, "_page_number_spinbox", None)
+            or isinstance(widget, (tk.Text, tk.Menu, tk.Button, ttk.Button))
+        ):
+            return None
+        if widget.winfo_toplevel() is not self._root:
+            return None
+        return self._invokeKeyboardCommand(self.uxGeneratePreview)
+
+    def _bindEnterToButton(self, popup, button):
+        def invoke_default(event):
+            widget = event.widget
+            if isinstance(widget, (tk.Button, ttk.Button)):
+                return None
+            if isinstance(widget, tk.Text) and widget.cget("state") != "disabled":
+                return None
+            button.invoke()
+            return "break"
+
+        popup.bind("<Return>", invoke_default, add="+")

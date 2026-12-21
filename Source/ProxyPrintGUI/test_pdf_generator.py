@@ -13,7 +13,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, call, patch
 
-from PIL import Image, ImageChops
+from PIL import Image, ImageChops, ImageDraw
 from reportlab.lib import colors
 from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
@@ -57,6 +57,134 @@ class PDFGeneratorTests(unittest.TestCase):
 
         root.state.assert_called_once_with("zoomed")
         root.mainloop.assert_called_once()
+
+    def test_save_before_exit_option_defaults_unchecked(self):
+        root = Mock()
+        save_before_exit = Mock()
+        with patch(
+            "UserInterface.tk.BooleanVar",
+            return_value=save_before_exit
+        ) as boolean_var, patch.object(UserInterface, "PDFGenerator"):
+            UserInterface.UserInterface(root)
+
+        boolean_var.assert_called_once_with(master=root, value=False)
+
+    def test_window_title_includes_saved_workspace_name(self):
+        app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
+        app._root = Mock()
+        app._workspace_file = None
+
+        app._updateWindowTitle()
+        app._workspace_file = os.path.join("workspaces", "Deck One.txt")
+        app._updateWindowTitle()
+
+        self.assertEqual(
+            app._root.title.call_args_list,
+            [call("ProxyPrintGUI"), call("ProxyPrintGUI-Deck One")]
+        )
+
+    def test_save_workspace_as_updates_window_title(self):
+        app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
+        app._generation_active = False
+        app._workspace_file = None
+        app._root = Mock()
+        app._writeWorkspace = Mock(return_value=True)
+        path = os.path.join("workspaces", "Deck One.txt")
+
+        with patch(
+            "UserInterface.filedialog.asksaveasfilename",
+            return_value=path
+        ):
+            self.assertTrue(app.uxSaveWorkspaceAs())
+
+        app._root.title.assert_called_once_with("ProxyPrintGUI-Deck One")
+
+    def test_save_pdf_uses_loaded_workspace_name_and_folder(self):
+        app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
+        app._workspace_file = os.path.join("workspaces", "Deck One.txt")
+        app._pdf_options = PDFOptions(output_file="default.pdf")
+        app._startGeneration = Mock(return_value="started")
+
+        result = app.uxSavePDF()
+
+        expected_path = os.path.join("workspaces", "Deck One.pdf")
+        self.assertEqual(result, "started")
+        self.assertEqual(app._pdf_options.output_file, expected_path)
+        app._startGeneration.assert_called_once_with(expected_path)
+
+    def test_save_pdf_uses_default_path_without_saved_workspace(self):
+        app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
+        app._workspace_file = None
+        app._pdf_options = PDFOptions(output_file="default.pdf")
+        app._startGeneration = Mock(return_value="started")
+
+        result = app.uxSavePDF()
+
+        self.assertEqual(result, "started")
+        app._startGeneration.assert_called_once_with("default.pdf")
+
+    def test_open_pdf_uses_loaded_workspace_name(self):
+        app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
+        app._workspace_file = os.path.join("workspaces", "Deck One.txt")
+        app._pdf_options = PDFOptions(output_file="default.pdf")
+        expected_path = os.path.join("workspaces", "Deck One.pdf")
+
+        with patch("UserInterface.os.path.isfile", return_value=True), patch(
+            "UserInterface.os.startfile",
+            create=True
+        ) as startfile:
+            app.uxOpenPDF()
+
+        startfile.assert_called_once_with(os.path.abspath(expected_path))
+
+    def test_open_pdf_uses_default_output_path_without_saved_workspace(self):
+        app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
+        app._workspace_file = None
+        app._pdf_options = PDFOptions(output_file="default.pdf")
+
+        with patch("UserInterface.os.path.isfile", return_value=True), patch(
+            "UserInterface.os.startfile",
+            create=True
+        ) as startfile:
+            app.uxOpenPDF()
+
+        startfile.assert_called_once_with(os.path.abspath("default.pdf"))
+
+    def test_open_pdf_reports_missing_file(self):
+        app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
+        app._workspace_file = None
+        app._pdf_options = PDFOptions(output_file="missing.pdf")
+
+        with patch("UserInterface.os.path.isfile", return_value=False), patch(
+            "UserInterface.messagebox.showwarning"
+        ) as showwarning, patch(
+            "UserInterface.os.startfile",
+            create=True
+        ) as startfile:
+            app.uxOpenPDF()
+
+        showwarning.assert_called_once_with(
+            "PDF not found",
+            "Export the PDF before opening it."
+        )
+        startfile.assert_not_called()
+
+    def test_open_pdf_reports_default_viewer_failure(self):
+        app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
+        app._workspace_file = None
+        app._pdf_options = PDFOptions(output_file="existing.pdf")
+
+        with patch("UserInterface.os.path.isfile", return_value=True), patch(
+            "UserInterface.os.startfile",
+            create=True,
+            side_effect=OSError("No default viewer")
+        ), patch("UserInterface.messagebox.showerror") as showerror:
+            app.uxOpenPDF()
+
+        showerror.assert_called_once_with(
+            "Could not open PDF",
+            "No default viewer"
+        )
 
     def test_custom_card_line_round_trips_metadata_and_paths_with_spaces(self):
         image_path = os.path.join(
@@ -240,6 +368,20 @@ class PDFGeneratorTests(unittest.TestCase):
 
         root.destroy.assert_called_once_with()
 
+    def test_exit_prompt_can_be_disabled_from_options(self):
+        app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
+        app._save_before_exit_var = Mock()
+        app._save_before_exit_var.get.return_value = False
+        app._workspaceHasUnsavedChanges = Mock(return_value=True)
+        app._promptSaveChoice = Mock()
+        root = Mock()
+
+        app.onClose(root)
+
+        app._workspaceHasUnsavedChanges.assert_not_called()
+        app._promptSaveChoice.assert_not_called()
+        root.destroy.assert_called_once_with()
+
     def test_exit_save_workspace_failure_keeps_application_open(self):
         app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
         app._workspaceHasUnsavedChanges = Mock(return_value=True)
@@ -285,6 +427,8 @@ class PDFGeneratorTests(unittest.TestCase):
         app._generation_progress_bar = Mock()
         app._fetch_images_button = Mock()
         app._generate_preview_button = Mock()
+        app._export_pdf_button = Mock()
+        app._open_pdf_button = Mock()
         app._decklist = Mock()
         app._decklist_format_combobox = Mock()
         app._import_decklist_button = Mock()
@@ -308,6 +452,7 @@ class PDFGeneratorTests(unittest.TestCase):
         app._decklist_collate_after_id = None
         app._border_extension_window = None
         app._advanced_options_window = None
+        app._root = Mock()
         app._decklist = Mock()
         app._decklist.get.return_value = ""
         app._decklist_format = Mock()
@@ -341,6 +486,7 @@ class PDFGeneratorTests(unittest.TestCase):
         )
         app._pdf_generator.clear_border_extension_overrides.assert_called_once_with()
         self.assertIsNone(app._workspace_file)
+        app._root.title.assert_called_once_with("ProxyPrintGUI")
         self.assertFalse(app._new_workspace_after_pdf)
         self.assertIsNone(app._fetched_decklist)
         self.assertEqual(app._preview_zoom, 1.0)
@@ -399,6 +545,8 @@ class PDFGeneratorTests(unittest.TestCase):
         app._generation_progress_bar = Mock()
         app._fetch_images_button = Mock()
         app._generate_preview_button = Mock()
+        app._export_pdf_button = Mock()
+        app._open_pdf_button = Mock()
         app._decklist = Mock()
         app._decklist_format_combobox = Mock()
         app._import_decklist_button = Mock()
@@ -957,6 +1105,10 @@ class PDFGeneratorTests(unittest.TestCase):
     def test_api_key_menu_is_nested_under_options(self):
         app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
         app._root = Mock()
+        app._save_before_exit_var = Mock()
+        app.uxNewWorkspace = Mock()
+        app.uxSaveWorkspace = Mock()
+        app.uxSaveWorkspaceAs = Mock()
         menus = [Mock() for _ in range(5)]
         with patch("UserInterface.tk.Menu", side_effect=menus), patch.object(
             proxies,
@@ -966,11 +1118,41 @@ class PDFGeneratorTests(unittest.TestCase):
             app.uxFileMenu()
 
         options_menu = menus[2]
-        file_command_labels = [
-            call.kwargs["label"]
+        file_commands = {
+            call.kwargs["label"]: call.kwargs
             for call in menus[1].add_command.call_args_list
-        ]
-        self.assertIn("New Workspace", file_command_labels)
+        }
+        self.assertEqual(
+            file_commands["New Workspace"]["accelerator"],
+            "Ctrl+N"
+        )
+        self.assertEqual(
+            file_commands["Save Workspace"]["accelerator"],
+            "Ctrl+S"
+        )
+        self.assertEqual(
+            file_commands["Save Workspace As..."]["accelerator"],
+            "Ctrl+Shift+S"
+        )
+        shortcuts = {
+            menu_call.args[0]: menu_call.args[1]
+            for menu_call in app._root.bind_all.call_args_list
+        }
+        self.assertEqual(shortcuts["<Return>"].__name__, "_handleReturnKey")
+        for sequence, command in (
+            ("<Control-n>", app.uxNewWorkspace),
+            ("<Control-s>", app.uxSaveWorkspace),
+            ("<Control-Shift-S>", app.uxSaveWorkspaceAs)
+        ):
+            self.assertEqual(shortcuts[sequence](None), "break")
+            command.assert_called_once_with()
+        self.assertIn(
+            "Save Before Exit",
+            [
+                call.kwargs["label"]
+                for call in options_menu.add_checkbutton.call_args_list
+            ]
+        )
         self.assertIn(
             ("API Key", menus[3]),
             [
@@ -985,6 +1167,34 @@ class PDFGeneratorTests(unittest.TestCase):
             ],
             ["File", "Options", "Help"]
         )
+
+    def test_enter_generates_preview_but_preserves_decklist_newlines(self):
+        app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
+        app._root = Mock()
+        app._root.winfo_toplevel.return_value = app._root
+        app._decklist = Mock()
+        app._page_number_spinbox = Mock()
+        app.uxGeneratePreview = Mock()
+
+        self.assertEqual(
+            app._handleReturnKey(SimpleNamespace(widget=app._root)),
+            "break"
+        )
+        app.uxGeneratePreview.assert_called_once_with()
+        self.assertIsNone(
+            app._handleReturnKey(SimpleNamespace(widget=app._decklist))
+        )
+        app.uxGeneratePreview.assert_called_once_with()
+
+    def test_enter_invokes_default_popup_button(self):
+        app = UserInterface.UserInterface.__new__(UserInterface.UserInterface)
+        popup = Mock()
+        button = Mock()
+        app._bindEnterToButton(popup, button)
+
+        handler = popup.bind.call_args.args[1]
+        self.assertEqual(handler(SimpleNamespace(widget=Mock())), "break")
+        button.invoke.assert_called_once_with()
 
     def test_workspace_round_trips_decklist_and_pdf_options_as_text(self):
         options = PDFOptions(
@@ -1990,6 +2200,68 @@ class PDFGeneratorTests(unittest.TestCase):
             extend_card_corners.call_args.args[1],
             expected_width
         )
+
+    def test_corner_extension_accounts_for_pdf_aspect_fit(self):
+        options = PDFOptions(
+            card_width=2.5 * 72,
+            card_height=3.5 * 72,
+            TargetDPI=300
+        )
+        card_image = Image.new("RGB", (400, 700), "yellow")
+        image_url = "https://example.test/tall-card.png"
+
+        with patch(
+            "PDFGenerator.proxies.get_image",
+            return_value=card_image
+        ), patch(
+            "PDFGenerator.proxies.extend_card_corners",
+            return_value=card_image.convert("RGBA")
+        ) as extend_card_corners:
+            PDFGenerator.get_print_image(image_url, options)
+
+        points_per_pixel = min(
+            options.card_width / card_image.width,
+            options.card_height / card_image.height
+        )
+        expected_width = (
+            proxies.CARD_BORDER_WIDTH_MM * mm / points_per_pixel
+        )
+        self.assertAlmostEqual(
+            extend_card_corners.call_args.args[1],
+            expected_width
+        )
+
+    def test_preview_uses_print_resolution_for_border_extension(self):
+        options = PDFOptions()
+        card_image = Image.new("RGB", (400, 560), (220, 180, 60))
+        ImageDraw.Draw(card_image).rectangle(
+            (12, 12, 387, 547),
+            fill=(30, 70, 200)
+        )
+        image_url = "https://example.test/square-corners.png"
+
+        with patch(
+            "PDFGenerator.proxies.get_image",
+            return_value=card_image
+        ):
+            print_image = PDFGenerator.get_print_image(
+                image_url,
+                options
+            )
+            preview_image = PDFGenerator.get_print_image(
+                image_url,
+                options,
+                max_size=(200, 280)
+            )
+
+        expected_preview = print_image.copy()
+        expected_preview.thumbnail((200, 280), Image.Resampling.LANCZOS)
+        difference = ImageChops.difference(
+            preview_image.convert("RGB"),
+            expected_preview.convert("RGB")
+        )
+
+        self.assertIsNone(difference.getbbox())
 
     def test_corner_extension_preserves_source_and_printed_card_dimensions(self):
         options = PDFOptions(cards_per_page=1)

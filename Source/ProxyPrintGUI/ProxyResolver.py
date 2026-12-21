@@ -39,6 +39,7 @@ BRIGHTNESS = legacy.BRIGHTNESS
 CONTRAST = legacy.CONTRAST
 CARD_BORDER_WIDTH_MM = 2.4
 CARD_CORNER_RADIUS_RATIO = 26 / 734
+_BORDER_DETECTION_MAX_SIZE = (200, 280)
 
 Card = legacy.Card
 RestClient = legacy.RestClient
@@ -981,9 +982,20 @@ def _find_edge_transition(samples, max_search):
 def _estimate_existing_border_width(image, max_search):
     rgb_image = image.convert("RGB")
     width, height = rgb_image.size
+    detection_image = rgb_image.copy()
+    detection_image.thumbnail(
+        _BORDER_DETECTION_MAX_SIZE,
+        Image.Resampling.LANCZOS
+    )
+    scale = min(
+        detection_image.width / width,
+        detection_image.height / height
+    )
+    width, height = detection_image.size
+    max_search = max(2, int(round(max_search * scale)))
     sample_x = max(1, min(width - 2, int(width * 0.15)))
     sample_y = max(1, min(height - 2, int(height * 0.15)))
-    pixels = rgb_image.load()
+    pixels = detection_image.load()
     scans = (
         [pixels[x, sample_y] for x in range(min(width, max_search + 2))],
         [pixels[width - 1 - x, sample_y] for x in range(min(width, max_search + 2))],
@@ -997,7 +1009,7 @@ def _estimate_existing_border_width(image, max_search):
     positive = [value for value in transitions if value > 0]
     if not positive:
         return 0
-    return sorted(positive)[len(positive) // 2]
+    return int(round(sorted(positive)[len(positive) // 2] / scale))
 
 
 def _fit_image_dimension(image, target_size, horizontal):
@@ -1076,13 +1088,16 @@ def extend_card_corners(image, target_border_width):
     if extended.mode != "RGBA":
         extended = extended.convert("RGBA")
 
-    alpha_mask = Image.new("L", (width, height), 0)
     radius = max(1, int(round(height * CARD_CORNER_RADIUS_RATIO)))
+    antialias_scale = 4
+    mask_size = (width * antialias_scale, height * antialias_scale)
+    alpha_mask = Image.new("L", mask_size, 0)
     ImageDraw.Draw(alpha_mask).rounded_rectangle(
-        (0, 0, width - 1, height - 1),
-        radius=radius,
+        (0, 0, mask_size[0] - 1, mask_size[1] - 1),
+        radius=radius * antialias_scale,
         fill=255
     )
+    alpha_mask = alpha_mask.resize((width, height), Image.Resampling.LANCZOS)
     extended.putalpha(ImageChops.multiply(extended.getchannel("A"), alpha_mask))
     return extended
 

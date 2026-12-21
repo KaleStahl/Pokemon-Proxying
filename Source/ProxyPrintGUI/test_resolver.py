@@ -241,6 +241,18 @@ class ImageUpscalingTests(unittest.TestCase):
 
         self.assertFalse(pd.has_square_cropped_corners(image))
 
+    def test_corner_extension_antialiases_rounded_edges(self):
+        image = Image.new("RGB", (200, 280), (30, 70, 200))
+        extended_image = pd.extend_card_corners(image, 30)
+        radius = int(round(image.height * pd.CARD_CORNER_RADIUS_RATIO))
+        corner_alpha = extended_image.getchannel("A").crop(
+            (0, 0, radius + 3, radius + 3)
+        )
+
+        self.assertTrue(
+            any(0 < alpha < 255 for alpha in corner_alpha.getdata())
+        )
+
     def test_corner_extension_targets_total_border_width_including_existing_border(self):
         width, height = 400, 560
         existing_border_width = 12
@@ -362,6 +374,15 @@ class ImageUpscalingTests(unittest.TestCase):
 
         self.assertAlmostEqual(estimated_width, 8, delta=2)
         self.assertAlmostEqual(left_border_width, 30, delta=2)
+
+    def test_border_detection_ignores_print_resolution_pixel_artifacts(self):
+        image = Image.new("RGB", (1528, 2100), (30, 70, 200))
+        ImageDraw.Draw(image).point((80, 315), fill=(240, 240, 20))
+
+        self.assertEqual(
+            pd._estimate_existing_border_width(image, 116),
+            0
+        )
 
     @staticmethod
     def _clear_cached_images(cache_keys):
