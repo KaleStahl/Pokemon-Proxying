@@ -1,20 +1,24 @@
 """
 CardSearch.py
 Created on 2026-12-20 by Kale Stahl
-Last Updated on 2026-12-20 by Kale Stahl
+Last Updated on 2026-12-21 by Kale Stahl
 """
 
 import json
 import os
-
 from PIL import Image, ImageDraw
-
 import ProxyResolver as proxies
 
 CARD_SEARCH_PAGE_SIZE = 250
 
 
 def get_sets():
+    """
+    Retrieves the list of available card sets from the API and local JSON file.
+
+    Returns:
+        list: A list of dictionaries representing the card sets.
+    """
     set_data_path = os.path.join(os.path.dirname(__file__), "en_sets.json")
     with open(set_data_path, "r", encoding="utf-8") as set_data_file:
         set_records = json.load(set_data_file)
@@ -46,6 +50,19 @@ def get_sets():
 
 
 def search_cards(name_fragment, set_records):
+    """
+    Searches for cards matching the given name fragment within the provided set records.
+
+    Args:
+        name_fragment (str): The fragment of the card name to search for.
+        set_records (list): A list of dictionaries representing the card sets.
+
+    Returns:
+        list: A list of dictionaries representing the matching cards.
+
+    Raises:
+        ValueError: If the name fragment is empty.
+    """
     name_fragment = name_fragment.strip()
     if not name_fragment:
         raise ValueError("Enter part of a card name to search.")
@@ -137,6 +154,15 @@ def search_cards(name_fragment, set_records):
 
 
 def _escape_query_token(token):
+    """
+    Escapes special characters in a query token for safe usage in search queries.
+
+    Args:
+        token (str): The query token to escape.
+
+    Returns:
+        str: The escaped query token.
+    """
     special_characters = set(r'+-&|!(){}[]^"~*?:\/')
     return "".join(
         "\\" + character if character in special_characters else character

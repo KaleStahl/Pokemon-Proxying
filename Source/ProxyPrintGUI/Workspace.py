@@ -1,7 +1,7 @@
 """
 Workspace.py
 Created on 2026-12-20 by Kale Stahl
-Last Updated on 2026-12-20 by Kale Stahl
+Last Updated on 2026-12-21 by Kale Stahl
 """
 
 import json
@@ -9,15 +9,20 @@ import math
 import os
 import re
 import tempfile
-
 from PDFOptions import PDFOptions
 from paperSize import PaperSizes
 
 
 WORKSPACE_VERSION = 1
 
-
 def serialize_pdf_options(options):
+    """
+    Serializes a PDFOptions object into a dictionary.
+    Args:
+        options (PDFOptions): The PDFOptions object to serialize.
+    Returns:
+        dict: A dictionary representation of the PDFOptions object.
+    """
     return {
         "output_file": options.output_file,
         "cards_per_page": options.cards_per_page,
@@ -59,6 +64,14 @@ def serialize_pdf_options(options):
 
 
 def serialize_border_extension_selections(selections):
+    """
+    Serializes border extension selections into a list of dictionaries.
+
+    Args:
+        selections (dict): A dictionary of border extension selections.
+    Returns:
+        list: A list of dictionaries representing the serialized selections.
+    """
     serialized = []
     for key, enabled in selections.items():
         if not isinstance(key, tuple) or len(key) != 3:
@@ -78,6 +91,13 @@ def serialize_border_extension_selections(selections):
 
 
 def deserialize_border_extension_selections(selections):
+    """
+    Deserializes a list of border extension selections into a dictionary.
+    Args:
+        selections (list): A list of dictionaries representing the serialized selections.
+    Returns:
+        dict: A dictionary of border extension selections.
+    """
     if selections is None:
         return {}
     if not isinstance(selections, list):
@@ -93,6 +113,15 @@ def deserialize_border_extension_selections(selections):
 
 
 def deserialize_pdf_options(data):
+    """
+    Deserializes a dictionary into a PDFOptions object.
+
+    Args:
+        data (dict): A dictionary representing the serialized PDF options.
+
+    Returns:
+        PDFOptions: The deserialized PDFOptions object.
+    """
     if not isinstance(data, dict):
         raise ValueError("Workspace PDF settings are missing or invalid.")
 
@@ -200,7 +229,7 @@ def deserialize_pdf_options(data):
             "vertical_spacing"
         )
     ):
-        raise ValueError("Workspace margins and spacing cannot be negative.")
+        raise ValueError("Workspace margins and spacing must be a positive real number.")
     if any(
         numeric_values[key] < 0 or numeric_values[key] > 3
         for key in ("saturation", "brightness", "contrast", "red", "green", "blue")
@@ -252,6 +281,13 @@ def deserialize_pdf_options(data):
 
 
 def write_workspace(path, manifest):
+    """
+    Writes the workspace settings to a file.
+
+    Args:
+        path (str): The path to the workspace file.
+        manifest (dict): The workspace manifest to write.
+    """
     _validate_manifest(manifest)
     document = {
         "version": WORKSPACE_VERSION,
@@ -285,6 +321,18 @@ def write_workspace(path, manifest):
 
 
 def read_workspace(path):
+    """
+    Reads the workspace settings from a file.
+
+    Args:
+        path (str): The path to the workspace file.
+
+    Returns:
+        dict: The workspace manifest read from the file.
+
+    Raises:
+        ValueError: If the workspace file is not valid JSON or fails validation.
+    """
     try:
         with open(path, "r", encoding="utf-8") as workspace_file:
             document = json.load(workspace_file)
@@ -295,10 +343,19 @@ def read_workspace(path):
 
 
 def _validate_manifest(document):
+    """
+    Validates the workspace manifest.
+
+    Args:
+        document (dict): The workspace manifest to validate.
+
+    Raises:
+        ValueError: If the manifest is invalid.
+    """
     if not isinstance(document, dict):
         raise ValueError("Workspace settings must be an object.")
     if document.get("version") != WORKSPACE_VERSION:
-        raise ValueError("This workspace version is not supported.")
+        raise ValueError("This workspace version is not supported. (I probably will never change the version so if you see this error you f'ed up lol)")
     if not isinstance(document.get("decklist"), str):
         raise ValueError("Workspace decklist data is missing or invalid.")
     if not isinstance(document.get("decklist_format"), str):

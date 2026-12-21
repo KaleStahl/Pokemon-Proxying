@@ -32,7 +32,9 @@ from paperSize import PaperSizes
 import Workspace
 
 class UserInterface:
-    """Class to create the application GUI."""
+    """
+    Class to create the application GUI.
+    """
 
     _root = None # Stores the tkinter root object for use in the class methods.
     _menuBar = None # Stores the menu bar object for use in the class methods.
@@ -40,6 +42,16 @@ class UserInterface:
     _helpMenu = None # Stores the help menu object for use in the class methods.
 
     def __init__(self, root):
+        """
+        Initializes the UserInterface class with the given root window.
+
+        Args:
+            root (tk.Tk): The root tkinter window.
+
+        Returns:
+            None.
+
+        """
         self._root = root
         self._generation_results = queue.Queue()
         self._generation_progress = queue.Queue()
@@ -102,6 +114,14 @@ class UserInterface:
         return None
 
     def _updateWindowTitle(self, *_args):
+        """
+        Updates the window title based on the current workspace state.
+
+        Returns
+        -------
+        None.
+
+        """
         title = "ProxyPrintGUI"
         workspace_file = getattr(self, "_workspace_file", None)
         if workspace_file:
@@ -115,6 +135,19 @@ class UserInterface:
         self._root.title(title)
 
     def onClose(self, window):
+        """
+        Event handler for the window close event.
+
+        Parameters
+        ----------
+        window : tk.Tk
+            The root tkinter window to be closed.
+
+        Returns
+        -------
+        None.
+
+        """
         save_before_exit = getattr(self, "_save_before_exit_var", None)
         if (
             (save_before_exit is None or save_before_exit.get())
@@ -140,6 +173,16 @@ class UserInterface:
         return None
 
     def _captureWorkspaceState(self):
+        """
+        Captures the current state of the workspace, including the decklist, decklist format,
+        PDF options, and border extension selections.
+
+        Returns
+        -------
+        tuple
+            A tuple containing the captured workspace state.
+
+        """
         options = (
             self._buildPDFOptionsFromControls()
             if hasattr(self, "_paper_var")
@@ -165,6 +208,15 @@ class UserInterface:
         )
 
     def _workspaceHasUnsavedChanges(self):
+        """
+        Checks if the current workspace has unsaved changes compared to the last saved state.
+
+        Returns
+        -------
+        bool
+            True if there are unsaved changes, False otherwise.
+
+        """
         saved_state = getattr(self, "_last_saved_workspace_state", None)
         if saved_state is None:
             return True
@@ -174,9 +226,32 @@ class UserInterface:
             return True
 
     def uxFetchImages(self):
+        """
+        Initiates the process of fetching card images for the current decklist without generating a PDF.
+
+        Returns
+        -------
+        None
+
+        """ 
         return self._startGeneration(None, fetch_only=True)
 
     def _startGeneration(self, output_file, fetch_only=False):
+        """
+        Starts the generation process for the current decklist, either fetching images only or generating a PDF.
+
+        Parameters
+        ----------
+        output_file : str or None
+            The path to the output PDF file. If None, no PDF will be generated.
+        fetch_only : bool, optional
+            If True, only fetch card images without generating a PDF. Default is False.
+
+        Returns
+        -------
+        None
+
+        """
         self._collateDecklist()
         decklist = self._decklist.get("1.0", "end-1c").strip()
         decklist_format = self._decklist_format.get()
@@ -254,9 +329,36 @@ class UserInterface:
         return None
 
     def _reportGenerationProgress(self, stage, completed, total):
+        """
+        Reports the progress of the decklist generation process.
+
+        Parameters
+        ----------
+        stage : str
+            The current stage of the generation process (e.g., "lookup", "images", "pdf").
+        completed : int
+            The number of completed tasks in the current stage.
+        total : int
+            The total number of tasks in the current stage.
+
+        Returns
+        -------
+        None
+
+        """
         self._generation_progress.put((stage, completed, total))
 
     def _drainGenerationProgress(self):
+        """
+        Drains the generation progress queue and retrieves the latest progress update.
+
+        Returns
+        -------
+        tuple or None
+            A tuple containing the latest progress update (stage, completed, total),
+            or None if no progress updates are available.
+
+        """
         latest_progress = None
         while True:
             try:
@@ -265,6 +367,23 @@ class UserInterface:
                 return latest_progress
 
     def _updateGenerationProgress(self, stage, completed, total):
+        """
+        Updates the generation progress bar and status label based on the current stage and progress.
+
+        Parameters
+        ----------
+        stage : str
+            The current stage of the generation process (e.g., "lookup", "images", "pdf").
+        completed : int
+            The number of completed tasks in the current stage.
+        total : int
+            The total number of tasks in the current stage.
+
+        Returns
+        -------
+        None
+
+        """
         stage_labels = {
             "lookup": "Looking up card batches",
             "fallback": "Checking unmatched cards",
@@ -279,6 +398,14 @@ class UserInterface:
         self._status.set("{} ({}/{})...".format(label, completed, total))
 
     def _pollGenerationResults(self):
+        """
+        Polls the generation results queue and handles the completion of the decklist generation process.
+
+        Returns
+        -------
+        None
+
+        """
         progress = self._drainGenerationProgress()
         if progress is not None:
             self._updateGenerationProgress(*progress)
@@ -356,6 +483,21 @@ class UserInterface:
         return None
 
     def uxShowMissingCards(self, missing_cards, on_close=None):
+        """
+        Displays a popup window listing the cards that could not be fetched or are unavailable, along with error messages as to why.
+
+        Parameters
+        ----------
+        missing_cards : list
+            A list of dictionaries representing the missing cards, each containing keys like "count", "name", "set_code", "number", and "error".
+        on_close : callable or None, optional
+            A callback function to be invoked when the popup is closed. Default is None.
+
+        Returns
+        -------
+        None
+
+        """
         popup = tk.Toplevel(self._root)
         popup.title("Cards not found or unavailable")
         popup.geometry("560x380")
@@ -364,7 +506,7 @@ class UserInterface:
         popup.rowconfigure(1, weight=1)
         ttk.Label(
             popup,
-            text="These entries failed to fetch; uncached cards appear as placeholders:",
+            text="Failed to fetch:",
             wraplength=520
         ).grid(row=0, column=0, padx=12, pady=10, sticky="w")
 
@@ -376,7 +518,7 @@ class UserInterface:
         for card in missing_cards:
             details.insert(
                 "end",
-                "{}x {} ({} {})\nError: {}\n\n".format(
+                "{} {} ({} {})\n\n Error: {}\n\n\n".format(
                     card["count"],
                     card["name"],
                     card.get("display_set_code", card["set_code"]),
@@ -406,6 +548,14 @@ class UserInterface:
         return None
 
     def uxImportDecklist(self):
+        """
+        Opens a popup window to import a decklist, allowing the user to either append to or replace the existing decklist.
+
+        Returns
+        -------
+        None
+
+        """
         if self._generation_active:
             messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing the decklist.")
             return None
@@ -427,6 +577,19 @@ class UserInterface:
         buttons.grid(row=2, column=0, padx=12, pady=(8, 12), sticky="e")
 
         def import_decklist(replace_existing):
+            """
+            Imports the decklist from the popup input, either appending to or replacing the existing decklist.
+
+            Parameters
+            ----------
+            replace_existing : bool
+                If True, replaces the existing decklist with the imported one. If False, appends the imported decklist to the existing one.
+
+            Returns
+            -------
+            None
+
+            """
             if self._generation_active:
                 messagebox.showinfo(
                     "Generation in progress",
@@ -464,11 +627,39 @@ class UserInterface:
         return None
 
     def _deleteDecklistEntry(self, event):
+        """
+        Deletes the decklist entry corresponding to the line which is double clicked.
+
+        Parameters
+        ----------
+        event : tkinter.Event
+            The mouse event triggering the deletion.
+
+        Returns
+        -------
+        str
+            Returns "break" to stop further handling of the event.
+
+        """
         line = int(self._decklist.index("@{},{}".format(event.x, event.y)).split(".")[0])
         self._decklist.delete("{}.0".format(line), "{}.0".format(line + 1))
         return "break"
 
     def _onDecklistModified(self, _event=None):
+        """
+        Collates cards and sections after the decklist has been modified.
+
+        Parameters
+        ----------
+        _event : tkinter.Event, optional
+            The event triggering the modification, if any.
+
+        Returns
+        -------
+        None
+
+        """
+        
         if self._collating_decklist:
             return None
         if not self._decklist.edit_modified():
@@ -488,6 +679,14 @@ class UserInterface:
         return None
 
     def _scheduleDecklistCollation(self):
+        """
+        Schedules the decklist collation to occur after a short delay, cancelling any previously scheduled collation.
+
+        Returns
+        -------
+        None
+
+        """
         if self._decklist_collate_after_id is not None:
             self._root.after_cancel(self._decklist_collate_after_id)
         self._decklist_collate_after_id = self._root.after(
@@ -497,16 +696,42 @@ class UserInterface:
         return None
 
     def _runScheduledDecklistCollation(self):
+        """
+        Executes the scheduled decklist collation immediately.
+
+        Returns
+        -------
+        bool
+            Returns True if the decklist was modified during collation, False otherwise.
+
+        """
         self._decklist_collate_after_id = None
         return self._collateDecklist()
 
     def _cancelDecklistCollation(self):
+        """
+        Cancels any scheduled decklist collation.
+
+        Returns
+        -------
+        None
+
+        """
         if self._decklist_collate_after_id is not None:
             self._root.after_cancel(self._decklist_collate_after_id)
             self._decklist_collate_after_id = None
         return None
 
     def _collateDecklist(self):
+        """
+        Collates the decklist, normalizing its format and maintaining the cursor position.
+
+        Returns
+        -------
+        bool
+            Returns True if the decklist was modified, False otherwise.
+
+        """
         self._cancelDecklistCollation()
         original = self._decklist.get("1.0", "end-1c")
         collated = CustomCards.collate_decklist(original)
@@ -555,6 +780,19 @@ class UserInterface:
         return True
 
     def _onDecklistFormatChanged(self, _event=None):
+        """
+        Handles changes to the decklist format, marking the decklist as changed if necessary.
+
+        Parameters
+        ----------
+        _event : tkinter.Event, optional
+            The event triggering the format change, if any.
+
+        Returns
+        -------
+        None
+
+        """
         if (
             self._decklist.get("1.0", "end-1c").strip() == self._fetched_decklist
             and self._decklist_format.get() == self._fetched_decklist_format
@@ -566,6 +804,19 @@ class UserInterface:
         return None
 
     def _markDecklistChanged(self, status_message):
+        """
+        Marks the decklist as changed, resetting the fetched decklist and format, and updating the status message.
+
+        Parameters
+        ----------
+        status_message : str
+            The message to display in the status bar.
+
+        Returns
+        -------
+        None
+
+        """
         self._fetched_decklist = None
         self._fetched_decklist_format = None
         self._status.set(status_message)
@@ -573,6 +824,14 @@ class UserInterface:
         return None
 
     def uxAddCustomCards(self):
+        """
+        Opens a popup window to add custom cards to the decklist.
+
+        Returns
+        -------
+        None
+
+        """
         if self._generation_active:
             messagebox.showinfo(
                 "Generation in progress",
@@ -749,12 +1008,39 @@ class UserInterface:
         return None
 
     def _closeCustomCardPopup(self, popup):
+        """
+        Closes the custom card popup window if it is currently open.
+
+        Parameters
+        ----------
+        popup : tkinter.Toplevel
+            The popup window to close.
+
+        Returns
+        -------
+        None
+
+        """
         if popup is self._custom_card_popup:
             self._custom_card_popup = None
         popup.destroy()
         return None
 
     def _appendCustomCards(self, lines):
+        """
+        Appends custom card lines to the decklist, updating the display and marking the decklist as changed.
+
+        Parameters
+        ----------
+        lines : list of str
+            The custom card lines to append to the decklist.
+
+        Returns
+        -------
+        bool
+            Returns True if the decklist was modified, False otherwise.
+
+        """
         if self._generation_active:
             messagebox.showinfo(
                 "Generation in progress",
@@ -780,6 +1066,14 @@ class UserInterface:
         return True
 
     def uxAddCard(self):
+        """
+        Initiates the process to add a new card to the decklist, handling popups and card search.
+
+        Returns
+        -------
+        None
+
+        """
         if self._generation_active:
             messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing the decklist.")
             return None
@@ -937,6 +1231,19 @@ class UserInterface:
         return None
 
     def _closeCardSearch(self, popup):
+        """
+        Closes the card search popup window if it is currently open, cancelling any scheduled searches and clearing the selection.
+
+        Parameters
+        ----------
+        popup : tkinter.Toplevel
+            The popup window to close.
+
+        Returns
+        -------
+        None
+
+        """
         if popup is self._card_search_popup:
             self._card_search_popup = None
         if self._card_search_after_id is not None:
@@ -948,6 +1255,19 @@ class UserInterface:
         return None
 
     def _scheduleCardSearch(self, *_args):
+        """
+        Schedules a card search to be executed after a short delay, cancelling any previously scheduled searches.
+
+        Parameters
+        ----------
+        *_args : tuple
+            Optional arguments passed by the event triggering the search.
+
+        Returns
+        -------
+        None
+
+        """
         if self._card_search_after_id is not None:
             self._root.after_cancel(self._card_search_after_id)
             self._card_search_after_id = None
@@ -964,10 +1284,26 @@ class UserInterface:
         return None
 
     def _runScheduledCardSearch(self):
+        """
+        Executes the scheduled card search immediately, resetting the scheduled search ID.
+
+        Returns
+        -------
+        None
+
+        """
         self._card_search_after_id = None
         return self._runCardSearch()
 
     def _runCardSearch(self):
+        """
+        Performs the actual card search based on the current name fragment, updating the search results asynchronously.
+
+        Returns
+        -------
+        None
+
+        """
         if self._card_search_after_id is not None:
             self._root.after_cancel(self._card_search_after_id)
             self._card_search_after_id = None
@@ -1002,6 +1338,14 @@ class UserInterface:
         return None
 
     def _pollCardSearchResults(self):
+        """
+        Polls the card search results queue, updating the UI with the latest results or handling errors.
+
+        Returns
+        -------
+        None
+
+        """
         try:
             popup, name_fragment, results, error = (
                 self._card_search_results.get_nowait()
@@ -1045,6 +1389,19 @@ class UserInterface:
         return None
 
     def _filterCardSearchResults(self, _event=None):
+        """
+        Filters the current card search results based on the user's input, updating the displayed results.
+
+        Parameters
+        ----------
+        _event : tkinter.Event, optional
+            The event triggering the filter, if any.
+
+        Returns
+        -------
+        None
+
+        """
         if self._card_search_all_results:
             self._renderCardSearchResults(
                 self._card_search_all_results
@@ -1052,6 +1409,19 @@ class UserInterface:
         return None
 
     def _renderCardSearchResults(self, results):
+        """
+        Renders the card search results in the UI, creating clickable tiles for each visible result.
+
+        Parameters
+        ----------
+        results : list
+            The list of card search results to display.
+
+        Returns
+        -------
+        None
+
+        """
         self._hideCardSearchPreview()
         for child in self._card_search_results_frame.winfo_children():
             child.destroy()
@@ -1109,6 +1479,19 @@ class UserInterface:
         return len(visible_results)
 
     def _resizeCardSearchGrid(self, event=None):
+        """
+        Resizes the card search grid based on the current width of the results canvas, adjusting the number of columns and repositioning tiles.
+
+        Parameters
+        ----------
+        event : tkinter.Event, optional
+            The event triggering the resize, if any.
+
+        Returns
+        -------
+        None
+
+        """
         canvas_width = (
             event.width
             if event is not None
@@ -1128,10 +1511,38 @@ class UserInterface:
         return None
 
     def _scrollCardSearchResults(self, *args):
+        """
+        Scrolls the card search results canvas based on the provided arguments.
+
+        Parameters
+        ----------
+        *args : tuple
+            Arguments to pass to the canvas yview method.
+
+        Returns
+        -------
+        None
+
+        """
         self._card_search_results_canvas.yview(*args)
         return None
 
     def _showCardSearchPreview(self, event, result):
+        """
+        Shows a preview of the specified card in a hover window near the mouse cursor.
+
+        Parameters
+        ----------
+        event : tkinter.Event
+            The event triggering the preview display, typically a mouse hover event.
+        result : dict
+            The card search result containing the preview image.
+
+        Returns
+        -------
+        None
+
+        """
         image = result.get("preview_image")
         if image is None:
             return None
@@ -1156,6 +1567,19 @@ class UserInterface:
         return None
 
     def _hideCardSearchPreview(self, _event=None):
+        """
+        Hides the currently displayed card search preview hover window, if any.
+
+        Parameters
+        ----------
+        _event : tkinter.Event, optional
+            The event triggering the hide action, if any.
+
+        Returns
+        -------
+        None
+
+        """
         preview = self._card_search_hover_window
         if preview is not None and preview.winfo_exists():
             preview.destroy()
@@ -1164,6 +1588,22 @@ class UserInterface:
         return None
 
     def _decklistSetCode(self, card, set_record):
+        """
+        Determines the appropriate set code for a card to be used in the decklist.
+
+        Parameters
+        ----------
+        card : dict
+            The card information.
+        set_record : dict
+            The set record containing set codes and API IDs.
+
+        Returns
+        -------
+        str or None
+            The set code to use for the decklist, or None if it cannot be determined.
+
+        """
         if set_record is None:
             return None
         if self._decklist_format.get() == proxies.LIMITLESS_FORMAT:
@@ -1172,6 +1612,21 @@ class UserInterface:
         return set_record["ptcgo_code_by_api_id"].get(api_set_id)
 
     def _selectCardForDecklist(self, card, set_record):
+        """
+        Selects a card for inclusion in the decklist, handling set codes, API IDs, and validation.
+
+        Parameters
+        ----------
+        card : dict
+            The card information.
+        set_record : dict
+            The set record containing set codes and API IDs.
+
+        Returns
+        -------
+        None
+
+        """
         if self._generation_active:
             messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing the decklist.")
             return None
@@ -1244,11 +1699,43 @@ class UserInterface:
 
     @staticmethod
     def _formatCardDecklistLine(count, name, set_code, number):
+        """
+        STATIC METHOD: Formats a card line for the decklist based on the count, name, set code, and number.
+
+        Parameters
+        ----------
+        count : int
+            The number of copies of the card.
+        name : str
+            The name of the card.
+        set_code : str
+            The set code of the card.
+        number : str
+            The card number within the set.
+
+        Returns
+        -------
+        str
+            The formatted decklist line.
+
+        """
         if set_code == "API":
             return "{} {} API:{}".format(count, name, number)
         return "{} {} {} {}".format(count, name, set_code, number)
 
     def _refreshCardSearchSelection(self):
+        """
+        Refreshes the card search selection display, updating the list of selected cards and their counts.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        None
+
+        """
         selection_lines = []
         for selected in self._card_search_selected_cards.values():
             set_label = (
@@ -1276,6 +1763,19 @@ class UserInterface:
         )
 
     def _commitCardSearchSelection(self, popup):
+        """
+        Commits the currently selected cards from the card search to the decklist, updating counts or adding new lines as necessary.
+
+        Parameters
+        ----------
+        popup : tkinter.Toplevel
+            The popup window containing the card search selection.
+
+        Returns
+        -------
+        None
+
+        """
         if self._generation_active:
             messagebox.showinfo(
                 "Generation in progress",
@@ -1318,6 +1818,19 @@ class UserInterface:
         return None
 
     def _changePreviewPage(self, offset):
+        """
+        Changes the current preview page by the specified offset, updating the display accordingly.
+
+        Parameters
+        ----------
+        offset : int
+            The number of pages to move forward (positive) or backward (negative).
+
+        Returns
+        -------
+        None
+
+        """
         page_count = self._pdf_generator.get_page_count(
             len(self._preview_cards),
             self._pdf_options
@@ -1327,6 +1840,18 @@ class UserInterface:
         return None
 
     def _clearPreview(self):
+        """
+        Clears the current preview, resetting the display and internal state.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        None
+
+        """
         self._preview_cards = []
         self._preview_page = 0
         self._preview_render_cache.clear()
@@ -1339,16 +1864,28 @@ class UserInterface:
         return None
 
     def uxGeneratePreview(self):
+        """
+        Generates a preview of the decklist, fetching necessary images and updating the display.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        None
+
+        """
         if self._generation_active:
             messagebox.showinfo(
                 "Images are being fetched",
-                "Wait for image fetching to finish before generating a preview."
+                "Wait for image fetching to finish before generating a preview. (I'm bad at parallelizing sorry...)"
             )
             return None
 
         decklist = self._decklist.get("1.0", "end-1c").strip()
         if not decklist:
-            messagebox.showwarning("Empty decklist", "Paste a decklist before generating a preview.")
+            messagebox.showwarning("Empty decklist", "There are no cards to preview.")
             return None
         decklist_format = self._decklist_format.get()
         if not self._readPDFOptions():
@@ -1371,6 +1908,19 @@ class UserInterface:
         return None
 
     def _updatePreview(self, _event=None):
+        """
+        Updates the preview display based on the current page, zoom level, and canvas size.
+
+        Parameters
+        ----------
+        _event : tkinter.Event, optional
+            The event triggering the update (default is None).
+
+        Returns
+        -------
+        None
+
+        """
         if not self._preview_cards:
             return None
 
@@ -1458,6 +2008,19 @@ class UserInterface:
         return None
 
     def _changePreviewZoom(self, offset):
+        """
+        Changes the preview zoom level by the specified offset, updating the display accordingly.
+
+        Parameters
+        ----------
+        offset : float
+            The amount to change the zoom level by.
+
+        Returns
+        -------
+        None
+
+        """
         self._preview_zoom = min(3.0, max(0.5, self._preview_zoom + offset))
         self._preview_zoom_label_var.set(
             "Fit" if self._preview_zoom == 1.0 else "{}%".format(
@@ -1468,12 +2031,36 @@ class UserInterface:
         return None
 
     def _resetPreviewZoom(self):
+        """
+        Resets the preview zoom level to the default (fit) and updates the display accordingly.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        None
+
+        """
         self._preview_zoom = 1.0
         self._preview_zoom_label_var.set("Fit")
         self._updatePreview()
         return None
 
     def uxSelectBorderExtensions(self):
+        """
+        Opens a popup window allowing the user to select cards for corner extension.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        None
+
+        """
         if self._generation_active:
             messagebox.showinfo(
                 "Generation in progress",
@@ -1549,9 +2136,35 @@ class UserInterface:
         )
 
         def update_card_list_scroll_region(_event=None):
+            """
+            Updates the scroll region of the card list canvas to encompass all its contents.
+
+            Parameters
+            ----------
+            _event : tkinter.Event, optional
+                The event triggering the update (default is None).
+
+            Returns
+            -------
+            None
+
+            """
             card_canvas.configure(scrollregion=card_canvas.bbox("all"))
 
         def resize_card_list(event):
+            """
+            Resizes the card list canvas to match the width of the event and updates the scroll region.
+
+            Parameters
+            ----------
+            event : tkinter.Event
+                The event triggering the resize.
+
+            Returns
+            -------
+            None
+
+            """
             card_canvas.itemconfigure(list_window, width=event.width)
             update_card_list_scroll_region()
 
@@ -1611,11 +2224,35 @@ class UserInterface:
         update_card_list_scroll_region()
 
         def close_popup():
+            """
+            Closes the border extension selection popup, releasing its grab and destroying it.
+
+            Parameters
+            ----------
+            None
+
+            Returns
+            -------
+            None
+
+            """ 
             self._border_extension_window = None
             popup.grab_release()
             popup.destroy()
 
         def apply_selections():
+            """
+            Applies the selected border extension overrides to the PDF generator and updates the preview if available.
+
+            Parameters
+            ----------
+            None
+
+            Returns
+            -------
+            None
+
+            """
             self._pdf_generator.set_border_extension_overrides({
                 card_key: variable.get()
                 for card_key, variable in selection_vars.items()
@@ -1645,6 +2282,18 @@ class UserInterface:
         return None
 
     def _selectPreviewPage(self):
+        """
+        Selects the preview page based on the current page number input and updates the preview display.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        None
+
+        """
         if not self._preview_cards:
             return None
         try:
@@ -1660,6 +2309,18 @@ class UserInterface:
         return None
 
     def _refreshApiKeyMenu(self):
+        """
+        Refreshes the API key menu to reflect the current API key status.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        None
+
+        """
         has_api_key = proxies.has_api_key()
         if self._api_key_menu is not None:
             self._api_key_menu.entryconfigure(
@@ -1673,6 +2334,19 @@ class UserInterface:
         return None
 
     def uxSaveWorkspace(self):
+        """
+        Saves the current workspace to the existing workspace file, or prompts for a new file if none exists.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        bool or None
+            True if the workspace was successfully saved, False if the save failed, or None if generation is in progress.
+
+        """
         if self._generation_active:
             messagebox.showinfo(
                 "Generation in progress",
@@ -1684,6 +2358,19 @@ class UserInterface:
         return self._writeWorkspace(self._workspace_file)
 
     def uxSaveWorkspaceAs(self):
+        """
+        Prompts the user to select a file location and saves the current workspace to that file.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        bool or None
+            True if the workspace was successfully saved, False if the save failed, or None if generation is in progress.
+
+        """
         if self._generation_active:
             messagebox.showinfo(
                 "Generation in progress",
@@ -1703,6 +2390,20 @@ class UserInterface:
         return False
 
     def _writeWorkspace(self, path):
+        """
+        Writes the current workspace state to the specified file path.
+
+        Parameters
+        ----------
+        path : str
+            The file path where the workspace should be saved.
+
+        Returns
+        -------
+        bool
+            True if the workspace was successfully written, False otherwise.
+
+        """
         self._collateDecklist()
         decklist = self._decklist.get("1.0", "end-1c").strip()
         decklist_format = self._decklist_format.get()
@@ -1734,6 +2435,18 @@ class UserInterface:
         return True
 
     def uxLoadWorkspace(self):
+        """
+        Prompts the user to select a workspace file and loads its state into the application.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        None
+
+        """
         if self._generation_active:
             messagebox.showinfo(
                 "Generation in progress",
@@ -1793,6 +2506,18 @@ class UserInterface:
         return None
 
     def uxNewWorkspace(self):
+        """
+        Initiates the creation of a new workspace, prompting the user to save changes if necessary.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        None
+
+        """
         if self._generation_active:
             messagebox.showinfo(
                 "Generation in progress",
@@ -1809,6 +2534,19 @@ class UserInterface:
         return self._handleNewWorkspaceSaveChoice(choice)
 
     def _workspaceIsModifiedFromDefaults(self):
+        """
+        Checks if the current workspace has been modified from its default state.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        bool
+            True if the workspace has been modified, False otherwise.
+
+        """
         if self._decklist.get("1.0", "end-1c").strip():
             return True
         if self._decklist_format.get() != proxies.LIMITLESS_FORMAT:
@@ -1838,12 +2576,41 @@ class UserInterface:
         return False
 
     def _promptNewWorkspaceSaveChoice(self):
+        """
+        Prompts the user to choose whether to save changes before starting a new workspace.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        str or None
+            The user's choice: "workspace", "pdf", "both", "neither", or None if the dialog was closed.
+
+        """
         return self._promptSaveChoice(
             "New Workspace",
             "Save changes before starting a new workspace?"
         )
 
     def _promptSaveChoice(self, title, prompt_text):
+        """
+        Displays a dialog prompting the user to choose how to save changes.
+
+        Parameters
+        ----------
+        title : str
+            The title of the dialog window.
+        prompt_text : str
+            The message displayed to the user.
+
+        Returns
+        -------
+        str or None
+            The user's choice: "workspace", "pdf", "both", "neither", or None if the dialog was closed.
+
+        """
         popup = tk.Toplevel(self._root)
         popup.title(title)
         popup.transient(self._root)
@@ -1865,6 +2632,19 @@ class UserInterface:
         )
 
         def select_choice(value):
+            """
+            Sets the user's choice and closes the popup.
+
+            Parameters
+            ----------
+            value : str
+                The choice selected by the user.
+
+            Returns
+            -------
+            None
+
+            """
             choice["value"] = value
             popup.destroy()
 
@@ -1885,6 +2665,20 @@ class UserInterface:
         return choice["value"]
 
     def _handleNewWorkspaceSaveChoice(self, choice):
+        """
+        Handles the user's choice for saving changes before starting a new workspace.
+
+        Parameters
+        ----------
+        choice : str or None
+            The user's choice: "workspace", "pdf", "both", "neither", or None if the dialog was closed.
+
+        Returns
+        -------
+        bool or None
+            True if the workspace was successfully reset, False if the operation was canceled, or None if further actions are required.
+
+        """
         if choice in ("workspace", "both") and not self.uxSaveWorkspace():
             return None
         if choice in ("pdf", "both"):
@@ -1898,6 +2692,19 @@ class UserInterface:
         return None
 
     def _resetWorkspaceToDefaults(self):
+        """
+        Resets the workspace to its default state.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        bool
+            True if the workspace was successfully reset, False if the operation was canceled.
+
+        """
         if self._generation_active:
             return False
 
@@ -1948,7 +2755,18 @@ class UserInterface:
         return True
 
     def uxSetApiKey(self):
-        """Open a dialog to set an API key for the current session."""
+        """
+        Opens a dialog to set an API key for the current session.
+
+        Parameters
+        ----------
+        None
+
+        Returns
+        -------
+        None
+
+        """
         if self._generation_active:
             messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing API settings.")
             return None
@@ -1966,6 +2784,18 @@ class UserInterface:
         entry.grid(row=1, column=0, padx=12, pady=4, sticky="ew")
 
         def save_key():
+            """
+            Saves the API key entered by the user and closes the popup.
+
+            Parameters
+            ----------
+            None
+
+            Returns
+            -------
+            None
+
+            """
             value = api_key.get().strip()
             if not value:
                 messagebox.showwarning("API key", "Enter an API key before applying it.")
@@ -2001,11 +2831,28 @@ class UserInterface:
         return self._startGeneration(output_file)
 
     def _getPDFOutputPath(self):
+        """
+        Determines the output path for the PDF file.
+
+        Returns
+        -------
+        str
+            The path to the PDF file.
+
+        """
         if self._workspace_file:
             return os.path.splitext(self._workspace_file)[0] + ".pdf"
         return self._pdf_options.output_file
 
     def uxOpenPDF(self):
+        """
+        Event handler for Open PDF menu bar item.
+
+        Returns
+        -------
+        None.
+
+        """
         output_file = self._getPDFOutputPath()
         if not output_file or not os.path.isfile(output_file):
             messagebox.showwarning(
@@ -2021,10 +2868,6 @@ class UserInterface:
 
     def uxSavePDFAs(self):
         """
-        if self._generation_active:
-            messagebox.showinfo("Generation in progress", "Wait for the current PDF to finish saving.")
-            return None
-
         Event handler for Save PDF As menu bar item.
 
         Returns
@@ -2032,6 +2875,9 @@ class UserInterface:
         None.
 
         """
+        if self._generation_active:
+            messagebox.showinfo("Generation in progress", "Wait for the current PDF to finish saving. Apologies for it being slow...")
+            return None
         output_file = filedialog.asksaveasfilename(
             defaultextension=".pdf",
             filetypes=(("PDF files", "*.pdf"), ("All files", "*.*"))
@@ -2042,6 +2888,14 @@ class UserInterface:
         return self._startGeneration(output_file)
 
     def uxResetPDFOptions(self):
+        """
+        Event handler for resetting PDF options to their default values.
+
+        Returns
+        -------
+        None.
+
+        """
         if self._generation_active:
             messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing PDF options.")
             return None
@@ -2073,6 +2927,14 @@ class UserInterface:
         return None
 
     def _createPDFOptionVariables(self):
+        """
+        Create Tkinter variables for all PDF options.
+
+        Returns
+        -------
+        None.
+
+        """
         self._margin_var = tk.StringVar(master=self._root)
         self._left_margin_var = tk.StringVar(master=self._root)
         self._right_margin_var = tk.StringVar(master=self._root)
@@ -2172,6 +3034,14 @@ class UserInterface:
         self._refreshPageCapacity()
 
     def _setPDFOptionVariables(self):
+        """
+        Set the Tkinter variables to reflect the current PDF options.
+
+        Returns
+        -------
+        None.
+
+        """
         options = self._pdf_options
         self._syncing_margin_vars = True
         self._left_margin_var.set("{:.2f}".format(options.left_margin / inch))
@@ -2225,6 +3095,19 @@ class UserInterface:
         )
 
     def _applyUniformMargin(self, *_args):
+        """
+        Apply the uniform margin value to all individual margin variables.
+
+        Parameters
+        ----------
+        *_args : tuple
+            Additional arguments passed by Tkinter event bindings (ignored).
+
+        Returns
+        -------
+        None.
+
+        """
         if (
             getattr(self, "_syncing_margin_vars", False)
             or getattr(self, "_syncing_autofit_values", False)
@@ -2241,6 +3124,20 @@ class UserInterface:
         return None
 
     def _refreshPageCapacity(self, *_args):
+        """
+        Refresh the page capacity based on the current PDF options and update
+        the relevant Tkinter controls.
+
+        Parameters
+        ----------
+        *_args : tuple
+            Additional arguments passed by Tkinter event bindings (ignored).
+
+        Returns
+        -------
+        None.
+
+        """
         if getattr(self, "_refreshing_page_capacity", False):
             return None
         self._refreshing_page_capacity = True
@@ -2325,6 +3222,20 @@ class UserInterface:
         return None
 
     def _setAutofitControlStates(self, autofit):
+        """
+        Enable or disable the autofit-related controls based on the current
+        autofit state.
+
+        Parameters
+        ----------
+        autofit : bool
+            Whether autofit is enabled.
+
+        Returns
+        -------
+        None.
+
+        """
         state = "disabled" if autofit else "normal"
         for control in (
             getattr(self, "_main_autofit_controls", [])
@@ -2334,6 +3245,22 @@ class UserInterface:
         return None
 
     def _registerAutofitControl(self, control, advanced=False):
+        """
+        Register a control as being related to autofit and set its initial state.
+
+        Parameters
+        ----------
+        control : tkinter.Widget
+            The control to register.
+        advanced : bool, optional
+            Whether the control is an advanced autofit control (default is False).
+
+        Returns
+        -------
+        tkinter.Widget
+            The registered control.
+
+        """
         controls = (
             self._advanced_autofit_controls
             if advanced
@@ -2346,6 +3273,15 @@ class UserInterface:
         return control
 
     def _buildPDFOptionsFromControls(self):
+        """
+        Build a dictionary of PDF options based on the current state of the Tkinter controls.
+
+        Returns
+        -------
+        dict
+            A dictionary containing the current PDF options.
+
+        """
         paper = next(
             size.value for size in PaperSizes
             if size.name == self._paper_var.get()
@@ -2486,6 +3422,15 @@ class UserInterface:
         )
 
     def _readPDFOptions(self):
+        """
+        Read the current PDF options from the Tkinter controls and update the internal state.
+
+        Returns
+        -------
+        bool
+            True if the PDF options were successfully read and updated, False otherwise.
+
+        """
         try:
             options = self._buildPDFOptionsFromControls()
             _, _, cards_per_page, _ = self._pdf_generator.get_page_layout(options)
@@ -2499,6 +3444,15 @@ class UserInterface:
             return False
 
     def uxAdvancedPDFOptions(self):
+        """
+        Display the advanced PDF options window, allowing the user to modify
+        advanced PDF settings.
+
+        Returns
+        -------
+        None.
+
+        """
         if self._generation_active:
             messagebox.showinfo("Generation in progress", "Wait for generation to finish before changing PDF options.")
             return None
@@ -2754,6 +3708,34 @@ class UserInterface:
         color_variable,
         justification_variable
     ):
+        """
+        Create a set of controls for configuring the style of an identifier (e.g., text on a card).
+
+        Parameters
+        ----------
+        parent : tkinter.Widget
+            The parent widget for the style controls.
+        row : int
+            The row in the parent grid where the controls should be placed.
+        title : str
+            The title for the style controls panel.
+        bold_variable : tkinter.BooleanVar
+            Variable controlling the bold state.
+        italic_variable : tkinter.BooleanVar
+            Variable controlling the italic state.
+        font_size_variable : tkinter.IntVar
+            Variable controlling the font size.
+        color_variable : tkinter.StringVar
+            Variable controlling the text color.
+        justification_variable : tkinter.StringVar
+            Variable controlling the text justification.
+
+        Returns
+        -------
+        ttk.LabelFrame
+            The panel containing the style controls.
+
+        """
         panel = ttk.LabelFrame(parent, text=title)
         panel.grid(
             row=row,
@@ -2811,6 +3793,21 @@ class UserInterface:
 
     @staticmethod
     def _setIdentifierControlsVisible(visible, *widgets):
+        """
+        STATIC METHOD: Show or hide a set of identifier-related controls.
+
+        Parameters
+        ----------
+        visible : bool
+            Whether the controls should be visible.
+        *widgets : tkinter.Widget
+            The controls to show or hide.
+
+        Returns
+        -------
+        None.
+
+        """
         for widget in widgets:
             if visible:
                 widget.grid()
@@ -2819,6 +3816,19 @@ class UserInterface:
         return None
 
     def _chooseIdentifierColor(self, variable):
+        """
+        Open a color chooser dialog to select a color for an identifier.
+
+        Parameters
+        ----------
+        variable : tkinter.StringVar
+            The variable to store the selected color.
+
+        Returns
+        -------
+        None.
+
+        """
         initial_color = variable.get().strip()
         if not re.fullmatch(r"#[0-9A-Fa-f]{6}", initial_color):
             initial_color = "#000000"
@@ -2831,12 +3841,38 @@ class UserInterface:
         return None
 
     def _applyAdvancedPDFOptions(self, popup):
+        """
+        Apply the advanced PDF options by reading the current settings and updating the internal state.
+
+        Parameters
+        ----------
+        popup : tkinter.Toplevel
+            The popup window containing the advanced PDF options.
+
+        Returns
+        -------
+        None.
+
+        """
         if self._readPDFOptions():
             self._closeAdvancedPDFOptions(popup)
             self._updatePreview()
         return None
 
     def _closeAdvancedPDFOptions(self, popup):
+        """
+        Close the advanced PDF options window and clean up related controls.
+
+        Parameters
+        ----------
+        popup : tkinter.Toplevel
+            The popup window containing the advanced PDF options.
+
+        Returns
+        -------
+        None.
+
+        """
         if popup is self._advanced_options_window:
             self._advanced_options_window = None
         popup.destroy()
@@ -2844,6 +3880,14 @@ class UserInterface:
         return None
 
     def uxSelectCardBack(self):
+        """
+        Open a file dialog to select a card-back image.
+
+        Returns
+        -------
+        None.
+
+        """
         path = filedialog.askopenfilename(
             title="Select card-back image",
             filetypes=(("Image files", "*.png *.jpg *.jpeg *.bmp"), ("All files", "*.*"))
@@ -3332,10 +4376,38 @@ class UserInterface:
         return None
 
     def _invokeKeyboardCommand(self, command):
+        """
+        Invoke a keyboard command and return "break" to prevent further handling.
+
+        Parameters
+        ----------
+        command : callable
+            The command to invoke.
+
+        Returns
+        -------
+        str
+            Always returns "break" to indicate the event has been handled.
+
+        """
         command()
         return "break"
 
     def _handleReturnKey(self, event):
+        """
+        Handle the Return key press event and invoke the appropriate command based on the focused widget.
+
+        Parameters
+        ----------
+        event : tkinter.Event
+            The event object containing information about the key press.
+
+        Returns
+        -------
+        str or None
+            Returns "break" if the command was invoked, otherwise None.
+
+        """
         widget = event.widget
         if (
             widget is getattr(self, "_decklist", None)
@@ -3348,6 +4420,21 @@ class UserInterface:
         return self._invokeKeyboardCommand(self.uxGeneratePreview)
 
     def _bindEnterToButton(self, popup, button):
+        """
+        Bind the Enter key to invoke a specific button within a popup window.
+
+        Parameters
+        ----------
+        popup : tkinter.Toplevel
+            The popup window to bind the Enter key to.
+        button : tkinter.Button or ttk.Button
+            The button to invoke when the Enter key is pressed.
+
+        Returns
+        -------
+        None.
+
+        """
         def invoke_default(event):
             widget = event.widget
             if isinstance(widget, (tk.Button, ttk.Button)):

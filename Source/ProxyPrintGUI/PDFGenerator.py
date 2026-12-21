@@ -1,7 +1,7 @@
 '''
 PDFGenerator.py
 Created on 2026-08-24 by Kale Stahl
-Last Updated on 2026-12-20 by Kale Stahl
+Last Updated on 2026-12-21 by Kale Stahl
 '''
 
 import json
@@ -28,12 +28,17 @@ from PDFOptions import PDFOptions
 
 
 class PDFGenerator:
-    '''Resolve a decklist, prepare card images, and optionally create its PDF.'''
+    """
+    PDFGenerator is responsible for resolving decklists, preparing card images, and generating PDFs for the cards.
+    """
 
     _MAX_PRINT_IMAGE_CACHE_BYTES = 128 * 1024 * 1024
     _REPORTLAB_ENCODING_LOCK = threading.RLock()
 
     def __init__(self):
+        """
+        Initializes a new instance of the PDFGenerator class.
+        """
         self._prepared_decklists = {}
         self._preview_images_by_card = {}
         self._border_extension_candidates = {}
@@ -48,6 +53,17 @@ class PDFGenerator:
 
     @staticmethod
     def _getCardKey(decklist_format, set_code, number):
+        """
+        STATIC METHOD: Generates a unique key for a card based on its decklist format, set code, and number.
+
+        Args:
+            decklist_format (str): The format of the decklist.
+            set_code (str): The set code of the card.
+            number (str): The card number.
+
+        Returns:
+            tuple: A tuple representing the unique key for the card.
+        """
         if set_code.upper() == "CUSTOM":
             number = os.path.normcase(os.path.abspath(number)).upper()
         else:
