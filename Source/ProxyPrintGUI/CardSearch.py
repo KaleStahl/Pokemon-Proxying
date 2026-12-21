@@ -14,10 +14,12 @@ CARD_SEARCH_PAGE_SIZE = 250
 
 def get_sets():
     """
-    Retrieves the list of available card sets from the API and local JSON file.
+    Loads and groups the available card sets from the local data file.
 
-    Returns:
-        list: A list of dictionaries representing the card sets.
+    Returns
+    -------
+    list of dict
+        Available set records grouped by card-set identifiers.
     """
     set_data_path = os.path.join(os.path.dirname(__file__), "en_sets.json")
     with open(set_data_path, "r", encoding="utf-8") as set_data_file:
@@ -51,17 +53,24 @@ def get_sets():
 
 def search_cards(name_fragment, set_records):
     """
-    Searches for cards matching the given name fragment within the provided set records.
+    Searches the card API and prepares matching cards for display.
 
-    Args:
-        name_fragment (str): The fragment of the card name to search for.
-        set_records (list): A list of dictionaries representing the card sets.
+    Parameters
+    ----------
+    name_fragment : str
+        Card-name fragment to search for.
+    set_records : list of dict
+        Available card-set records.
 
-    Returns:
-        list: A list of dictionaries representing the matching cards.
+    Returns
+    -------
+    list of dict
+        Matching cards and their prepared preview images.
 
-    Raises:
-        ValueError: If the name fragment is empty.
+    Raises
+    ------
+    ValueError
+        If the name fragment is empty.
     """
     name_fragment = name_fragment.strip()
     if not name_fragment:
@@ -155,13 +164,17 @@ def search_cards(name_fragment, set_records):
 
 def _escape_query_token(token):
     """
-    Escapes special characters in a query token for safe usage in search queries.
+    Escapes special characters in a card-search query token.
 
-    Args:
-        token (str): The query token to escape.
+    Parameters
+    ----------
+    token : str
+        Query token to escape.
 
-    Returns:
-        str: The escaped query token.
+    Returns
+    -------
+    str
+        Escaped query token.
     """
     special_characters = set(r'+-&|!(){}[]^"~*?:\/')
     return "".join(

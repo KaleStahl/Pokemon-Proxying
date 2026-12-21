@@ -10,6 +10,32 @@ import ProxyResolver as proxies
 
 
 def format_custom_line(name, set_code, number, image_path, count=1):
+    """
+    Formats a custom card with its metadata as a decklist entry.
+
+    Parameters
+    ----------
+    name : str
+        Card name.
+    set_code : str
+        Displayed set code.
+    number : str
+        Displayed collector number.
+    image_path : str or os.PathLike
+        Source image path.
+    count : int
+        Number of copies.
+
+    Returns
+    -------
+    str
+        Custom-card decklist entry.
+
+    Raises
+    ------
+    ValueError
+        If the card metadata or copy count is invalid.
+    """
     name = str(name).strip()
     set_code = str(set_code).strip()
     number = str(number).strip()
@@ -41,6 +67,26 @@ def format_custom_line(name, set_code, number, image_path, count=1):
 
 
 def format_custom_path_line(image_path, count=1):
+    """
+    Formats a custom card image path as a decklist entry.
+
+    Parameters
+    ----------
+    image_path : str or os.PathLike
+        Source image path.
+    count : int
+        Number of copies.
+
+    Returns
+    -------
+    str
+        Custom-card decklist entry.
+
+    Raises
+    ------
+    ValueError
+        If the path is empty or the copy count is invalid.
+    """
     count = int(count)
     image_path = os.fsdecode(os.fspath(image_path))
     if not image_path.strip():
@@ -53,6 +99,19 @@ def format_custom_path_line(image_path, count=1):
 
 
 def parse_custom_line(line):
+    """
+    Parses a custom-card decklist entry.
+
+    Parameters
+    ----------
+    line : str
+        Decklist line to parse.
+
+    Returns
+    -------
+    dict or None
+        Parsed card metadata, or ``None`` for an invalid or non-custom line.
+    """
     line = line.strip()
     path_pattern = r'"(?:\\.|[^"\\])*"|[^\s]+'
     path_only_match = re.fullmatch(
@@ -116,6 +175,19 @@ def parse_custom_line(line):
 
 
 def parse_line(line):
+    """
+    Parses a custom or standard card decklist line.
+
+    Parameters
+    ----------
+    line : str
+        Decklist line to parse.
+
+    Returns
+    -------
+    tuple or None
+        Copy count, name, set code, and number or image path.
+    """
     custom_card = parse_custom_line(line)
     if custom_card is not None:
         return (
@@ -128,6 +200,19 @@ def parse_line(line):
 
 
 def collate_decklist(decklist):
+    """
+    Combines repeated cards and updates category totals in a decklist.
+
+    Parameters
+    ----------
+    decklist : str
+        Decklist text to collate.
+
+    Returns
+    -------
+    str
+        Collated decklist text.
+    """
     original_lines = decklist.splitlines()
     has_trailing_newline = decklist.endswith(("\n", "\r"))
 

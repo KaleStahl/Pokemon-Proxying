@@ -17,11 +17,17 @@ WORKSPACE_VERSION = 1
 
 def serialize_pdf_options(options):
     """
-    Serializes a PDFOptions object into a dictionary.
-    Args:
-        options (PDFOptions): The PDFOptions object to serialize.
-    Returns:
-        dict: A dictionary representation of the PDFOptions object.
+    Converts PDF options into a JSON-compatible dictionary.
+
+    Parameters
+    ----------
+    options : PDFOptions
+        Options to serialize.
+
+    Returns
+    -------
+    dict
+        Serialized PDF settings.
     """
     return {
         "output_file": options.output_file,
@@ -65,12 +71,22 @@ def serialize_pdf_options(options):
 
 def serialize_border_extension_selections(selections):
     """
-    Serializes border extension selections into a list of dictionaries.
+    Converts border-extension selections into JSON-compatible records.
 
-    Args:
-        selections (dict): A dictionary of border extension selections.
-    Returns:
-        list: A list of dictionaries representing the serialized selections.
+    Parameters
+    ----------
+    selections : dict
+        Card selection keys and enabled states.
+
+    Returns
+    -------
+    list of dict
+        Serialized card selection records.
+
+    Raises
+    ------
+    ValueError
+        If a selection key or value is invalid.
     """
     serialized = []
     for key, enabled in selections.items():
@@ -92,11 +108,22 @@ def serialize_border_extension_selections(selections):
 
 def deserialize_border_extension_selections(selections):
     """
-    Deserializes a list of border extension selections into a dictionary.
-    Args:
-        selections (list): A list of dictionaries representing the serialized selections.
-    Returns:
-        dict: A dictionary of border extension selections.
+    Converts serialized border-extension records into selection keys.
+
+    Parameters
+    ----------
+    selections : list of dict or None
+        Serialized card selections.
+
+    Returns
+    -------
+    dict
+        Selection keys and enabled states.
+
+    Raises
+    ------
+    ValueError
+        If the input is not a list of valid selection records.
     """
     if selections is None:
         return {}
@@ -114,13 +141,22 @@ def deserialize_border_extension_selections(selections):
 
 def deserialize_pdf_options(data):
     """
-    Deserializes a dictionary into a PDFOptions object.
+    Creates validated PDF options from a workspace dictionary.
 
-    Args:
-        data (dict): A dictionary representing the serialized PDF options.
+    Parameters
+    ----------
+    data : dict
+        Serialized PDF settings.
 
-    Returns:
-        PDFOptions: The deserialized PDFOptions object.
+    Returns
+    -------
+    PDFOptions
+        Validated PDF settings.
+
+    Raises
+    ------
+    ValueError
+        If required settings are missing or invalid.
     """
     if not isinstance(data, dict):
         raise ValueError("Workspace PDF settings are missing or invalid.")
@@ -282,11 +318,25 @@ def deserialize_pdf_options(data):
 
 def write_workspace(path, manifest):
     """
-    Writes the workspace settings to a file.
+    Validates and atomically writes a workspace manifest.
 
-    Args:
-        path (str): The path to the workspace file.
-        manifest (dict): The workspace manifest to write.
+    Parameters
+    ----------
+    path : str
+        Destination workspace path.
+    manifest : dict
+        Workspace settings to save.
+
+    Returns
+    -------
+    None
+
+    Raises
+    ------
+    OSError
+        If the workspace cannot be written.
+    ValueError
+        If the manifest is invalid.
     """
     _validate_manifest(manifest)
     document = {
@@ -322,16 +372,24 @@ def write_workspace(path, manifest):
 
 def read_workspace(path):
     """
-    Reads the workspace settings from a file.
+    Reads and validates a workspace manifest.
 
-    Args:
-        path (str): The path to the workspace file.
+    Parameters
+    ----------
+    path : str
+        Workspace file path.
 
-    Returns:
-        dict: The workspace manifest read from the file.
+    Returns
+    -------
+    dict
+        Validated workspace settings.
 
-    Raises:
-        ValueError: If the workspace file is not valid JSON or fails validation.
+    Raises
+    ------
+    OSError
+        If the workspace file cannot be read.
+    ValueError
+        If the file contains invalid JSON or fails validation.
     """
     try:
         with open(path, "r", encoding="utf-8") as workspace_file:
@@ -344,13 +402,21 @@ def read_workspace(path):
 
 def _validate_manifest(document):
     """
-    Validates the workspace manifest.
+    Validates the structure and required values in a workspace manifest.
 
-    Args:
-        document (dict): The workspace manifest to validate.
+    Parameters
+    ----------
+    document : dict
+        Parsed workspace data.
 
-    Raises:
-        ValueError: If the manifest is invalid.
+    Returns
+    -------
+    None
+
+    Raises
+    ------
+    ValueError
+        If the manifest is invalid.
     """
     if not isinstance(document, dict):
         raise ValueError("Workspace settings must be an object.")
@@ -378,6 +444,26 @@ def _validate_manifest(document):
 
 
 def _finite_number(value, name):
+    """
+    Validates and converts a finite numeric workspace setting.
+
+    Parameters
+    ----------
+    value : object
+        Value to validate.
+    name : str
+        Setting name used in validation errors.
+
+    Returns
+    -------
+    float
+        Validated numeric value.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a finite number.
+    """
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise ValueError("Workspace PDF setting '{}' must be numeric.".format(name))
     if not math.isfinite(value):
@@ -386,6 +472,26 @@ def _finite_number(value, name):
 
 
 def _positive_integer(value, name):
+    """
+    Validates a positive integer workspace setting.
+
+    Parameters
+    ----------
+    value : object
+        Value to validate.
+    name : str
+        Setting name used in validation errors.
+
+    Returns
+    -------
+    int
+        Validated positive integer.
+
+    Raises
+    ------
+    ValueError
+        If the value is not a positive integer.
+    """
     if isinstance(value, bool) or not isinstance(value, int) or value < 1:
         raise ValueError("Workspace PDF setting '{}' must be a positive integer.".format(name))
     return value

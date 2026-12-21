@@ -67,6 +67,19 @@ card_lookup_persistence_lock = threading.Lock()
 
 
 def configure_api_key(api_key=None):
+    """
+    Configures the card API client with an explicit or environment key.
+
+    Parameters
+    ----------
+    api_key : str, optional
+        API key to configure. When omitted, environment variables are checked.
+
+    Returns
+    -------
+    bool
+        Whether an API key is configured.
+    """
     if api_key is None:
         api_key = os.getenv("API_KEY") or os.getenv("POKEMONTCG_IO_API_KEY")
     api_key = api_key.strip() if isinstance(api_key, str) else api_key
@@ -75,6 +88,14 @@ def configure_api_key(api_key=None):
 
 
 def has_api_key():
+    """
+    Checks whether an API key is available to the card API client.
+
+    Returns
+    -------
+    bool
+        Whether an API key is configured.
+    """
     return bool(
         getattr(RestClient, "api_key", None)
         or os.getenv("API_KEY")
@@ -83,6 +104,19 @@ def has_api_key():
 
 
 def parse_line(line):
+    """
+    Parses a standard or API-ID card decklist line.
+
+    Parameters
+    ----------
+    line : str
+        Decklist line to parse.
+
+    Returns
+    -------
+    tuple or None
+        Copy count, name, set code, and card number, or ``None`` if invalid.
+    """
     line = line.strip()
     if not line:
         return None
@@ -106,6 +140,19 @@ def parse_line(line):
 
 
 def get_highest_resolution_image_url(images):
+    """
+    Selects the best available card image URL.
+
+    Parameters
+    ----------
+    images : dict or object or None
+        Image URL data returned by the card API.
+
+    Returns
+    -------
+    str or None
+        Large image URL, falling back to the small image URL.
+    """
     if isinstance(images, dict):
         return images.get("large") or images.get("small")
     if images is None:
@@ -114,6 +161,19 @@ def get_highest_resolution_image_url(images):
 
 
 def exception_message(error):
+    """
+    Extracts a readable message from an API or network exception.
+
+    Parameters
+    ----------
+    error : Exception
+        Error to describe.
+
+    Returns
+    -------
+    str
+        Human-readable error message.
+    """
     description = getattr(error, "description", None)
     if isinstance(description, bytes):
         decoded = description.decode("utf-8", errors="replace")
@@ -138,6 +198,14 @@ def exception_message(error):
 
 
 def _api_headers():
+    """
+    Builds HTTP headers for card API requests.
+
+    Returns
+    -------
+    dict
+        Request headers, including the configured API key when available.
+    """
     api_key = (
         getattr(RestClient, "api_key", None)
         or os.getenv("API_KEY")
@@ -150,6 +218,19 @@ def _api_headers():
 
 
 def _error_detail(response):
+    """
+    Extracts a concise description from an unsuccessful HTTP response.
+
+    Parameters
+    ----------
+    response : requests.Response
+        HTTP response to describe.
+
+    Returns
+    -------
+    str
+        Response error detail suitable for a user-facing message.
+    """
     headers = getattr(response, "headers", {}) or {}
     content_type = str(headers.get("Content-Type", "")).casefold()
     detail = str(getattr(response, "text", "") or "").strip()
@@ -161,6 +242,30 @@ def _error_detail(response):
 
 
 def _request_with_retries(session, url, params=None, image=False):
+    """
+    Sends an HTTP request with bounded retries for transient failures.
+
+    Parameters
+    ----------
+    session : requests.Session
+        Session used to send the request.
+    url : str
+        Request URL.
+    params : dict, optional
+        Query parameters.
+    image : bool
+        Whether this is an image request.
+
+    Returns
+    -------
+    requests.Response
+        Successful response.
+
+    Raises
+    ------
+    RuntimeError
+        If all attempts fail or the service returns an unsuccessful response.
+    """
     max_attempts = IMAGE_MAX_ATTEMPTS if image else API_MAX_ATTEMPTS
     retryable_codes = (
         IMAGE_RETRYABLE_STATUS_CODES
@@ -215,6 +320,30 @@ def _request_with_retries(session, url, params=None, image=False):
 
 
 def fetch_limitless_cards(query, page, page_size=CARD_QUERY_PAGE_SIZE):
+    """
+    Fetches one page of cards from the Pokémon TCG API.
+
+    Parameters
+    ----------
+    query : str
+        API card query.
+    page : int
+        One-based page number.
+    page_size : int
+        Number of cards requested per page.
+
+    Returns
+    -------
+    list of dict
+        Cards returned for the requested page.
+
+    Raises
+    ------
+    ValueError
+        If the API response does not contain a card list.
+    RuntimeError
+        If the API request fails.
+    """
     response = _request_with_retries(
         api_session,
         API_CARDS_URL,
@@ -232,6 +361,26 @@ def fetch_limitless_cards(query, page, page_size=CARD_QUERY_PAGE_SIZE):
 
 
 def fetch_card_by_id(card_id):
+    """
+    Fetches one card by its API identifier.
+
+    Parameters
+    ----------
+    card_id : str
+        Pokémon TCG API card identifier.
+
+    Returns
+    -------
+    dict
+        Card data returned by the API.
+
+    Raises
+    ------
+    ValueError
+        If the API response does not contain a card.
+    RuntimeError
+        If the API request fails.
+    """
     response = _request_with_retries(
         api_session,
         "{}/{}".format(API_CARDS_URL, quote(str(card_id), safe="-")),
@@ -245,6 +394,14 @@ def fetch_card_by_id(card_id):
 
 
 def _open_card_lookup_cache():
+    """
+    Opens the local SQLite card-lookup cache.
+
+    Returns
+    -------
+    sqlite3.Connection
+        Connection to the initialized card cache.
+    """
     directory = os.path.dirname(CARD_LOOKUP_CACHE_PATH) or "."
     os.makedirs(directory, exist_ok=True)
     connection = sqlite3.connect(CARD_LOOKUP_CACHE_PATH, timeout=30)
@@ -264,6 +421,19 @@ def _open_card_lookup_cache():
 
 
 def _load_persisted_cards(pairs):
+    """
+    Loads cached card records for the requested set-number pairs.
+
+    Parameters
+    ----------
+    pairs : iterable of tuple
+        API set IDs and collector numbers to retrieve.
+
+    Returns
+    -------
+    list of dict
+        Cached card records that were found.
+    """
     pairs = sorted({
         (str(set_id), str(number).upper())
         for set_id, number in pairs
@@ -296,6 +466,18 @@ def _load_persisted_cards(pairs):
 
 
 def _store_persisted_cards(cards):
+    """
+    Stores cacheable card records in the local SQLite database.
+
+    Parameters
+    ----------
+    cards : iterable of dict
+        Card API records to cache.
+
+    Returns
+    -------
+    None
+    """
     records = {}
     for card in cards:
         if not isinstance(card, dict):
@@ -335,6 +517,21 @@ def _store_persisted_cards(cards):
 
 
 def _number_candidates(collector_numbers, candidates):
+    """
+    Normalizes alternate collector numbers by requested number.
+
+    Parameters
+    ----------
+    collector_numbers : iterable
+        Requested collector numbers.
+    candidates : dict or None
+        Optional alternate-number mapping.
+
+    Returns
+    -------
+    dict
+        Requested numbers mapped to unique candidate tuples.
+    """
     result = {}
     for number in collector_numbers:
         key = str(number)
@@ -346,6 +543,21 @@ def _number_candidates(collector_numbers, candidates):
 
 
 def _query_for_set_numbers(api_set_ids, collector_numbers):
+    """
+    Builds an API query for the requested set and collector numbers.
+
+    Parameters
+    ----------
+    api_set_ids : iterable of str
+        API set identifiers.
+    collector_numbers : iterable of str
+        Collector numbers to match.
+
+    Returns
+    -------
+    str
+        API query, or an empty string when either input is empty.
+    """
     api_set_ids = sorted(set(str(value) for value in api_set_ids))
     numbers = sorted(set(str(value) for value in collector_numbers))
     if not api_set_ids or not numbers:
@@ -371,6 +583,25 @@ def fetch_cards_by_set_ids(
     number_candidates=None,
     include_errors=False
 ):
+    """
+    Resolves cards by API set IDs and collector-number candidates.
+
+    Parameters
+    ----------
+    api_set_ids : iterable of str
+        API set identifiers to search.
+    collector_numbers : iterable of str
+        Requested collector numbers.
+    number_candidates : dict, optional
+        Alternate API numbers for each requested number.
+    include_errors : bool
+        Whether to return per-number lookup errors alongside the cards.
+
+    Returns
+    -------
+    list of dict or tuple
+        Matching cards, optionally paired with a mapping of lookup errors.
+    """
     api_set_ids = sorted(set(str(value) for value in api_set_ids))
     candidate_map = _number_candidates(collector_numbers, number_candidates)
     all_numbers = sorted({
@@ -491,6 +722,21 @@ def fetch_cards_by_set_ids(
 
 
 def build_possible_numbers(number, set_code):
+    """
+    Builds API collector-number candidates for a decklist number.
+
+    Parameters
+    ----------
+    number : str
+        Decklist collector number.
+    set_code : str
+        Decklist set code used to identify promo prefixes.
+
+    Returns
+    -------
+    tuple of str
+        Unique candidate collector numbers in lookup order.
+    """
     number = str(number).upper().strip()
     candidates = [number]
     try:
@@ -510,10 +756,42 @@ def build_possible_numbers(number, set_code):
 
 
 def _card_item_key(set_code, number):
+    """
+    Creates a normalized key for a card decklist entry.
+
+    Parameters
+    ----------
+    set_code : str
+        Card set code.
+    number : str
+        Card number or API ID.
+
+    Returns
+    -------
+    tuple of str
+        Uppercase set code and card number.
+    """
     return str(set_code).upper(), str(number).upper()
 
 
 def _api_set_ids(set_code, set_records, decklist_format):
+    """
+    Finds API set IDs corresponding to a decklist set code.
+
+    Parameters
+    ----------
+    set_code : str
+        Decklist set code.
+    set_records : list of dict
+        Set metadata records.
+    decklist_format : str
+        Format that determines which set-code field to match.
+
+    Returns
+    -------
+    tuple of str
+        Matching API set identifiers.
+    """
     code = str(set_code).upper()
     if code == "ENERGY":
         return tuple(sorted({
@@ -532,10 +810,38 @@ def _api_set_ids(set_code, set_records, decklist_format):
 
 
 def _get_number_candidates(number, limitless_code):
+    """
+    Returns alternate API numbers for a decklist collector number.
+
+    Parameters
+    ----------
+    number : str
+        Decklist collector number.
+    limitless_code : str
+        Limitless set code used for promo mappings.
+
+    Returns
+    -------
+    tuple of str
+        Candidate API collector numbers.
+    """
     return build_possible_numbers(number, limitless_code)
 
 
 def _energy_type(name):
+    """
+    Detects an energy type from a card name or energy symbol.
+
+    Parameters
+    ----------
+    name : str
+        Card name or symbol text.
+
+    Returns
+    -------
+    str or None
+        Normalized energy type when recognized.
+    """
     normalized_name = norm(str(name))
     for energy_type in (
         "darkness",
@@ -566,10 +872,40 @@ def _energy_type(name):
 
 
 def _is_energy_alias(item):
+    """
+    Checks whether a decklist entry represents a generic energy alias.
+
+    Parameters
+    ----------
+    item : dict
+        Parsed decklist card entry.
+
+    Returns
+    -------
+    bool
+        Whether the entry uses the Energy set code.
+    """
     return item["set_code"].casefold() == "energy"
 
 
 def _card_matches_entry(card, item, api_set_ids):
+    """
+    Checks whether an API card matches a decklist entry.
+
+    Parameters
+    ----------
+    card : dict
+        API card record.
+    item : dict
+        Parsed decklist entry.
+    api_set_ids : iterable of str
+        Permitted API set identifiers.
+
+    Returns
+    -------
+    bool
+        Whether both the set and card number or energy type match.
+    """
     if str((card.get("set") or {}).get("id", "")) not in api_set_ids:
         return False
     if _is_energy_alias(item):
@@ -582,10 +918,36 @@ def _card_matches_entry(card, item, api_set_ids):
 
 
 def _card_image_url(card):
+    """
+    Selects the best available image URL from an API card record.
+
+    Parameters
+    ----------
+    card : dict
+        API card record.
+
+    Returns
+    -------
+    str or None
+        Selected card image URL.
+    """
     return get_highest_resolution_image_url(card.get("images"))
 
 
 def _load_cached_requested_cards(entries):
+    """
+    Loads cached API cards matching requested decklist entries.
+
+    Parameters
+    ----------
+    entries : list of dict
+        Parsed entries with API set and number candidates.
+
+    Returns
+    -------
+    dict
+        Matching card records keyed by normalized decklist identifiers.
+    """
     pairs = []
     for item in entries:
         if item["set_code"] == "API":
@@ -609,6 +971,19 @@ def _load_cached_requested_cards(entries):
 
 
 def _query_clauses(entries):
+    """
+    Builds one API query clause for each requested set and card number.
+
+    Parameters
+    ----------
+    entries : list of dict
+        Parsed decklist entries.
+
+    Returns
+    -------
+    list of str
+        API query clauses.
+    """
     clauses = []
     for item in entries:
         for set_id in item["api_set_ids"]:
@@ -622,6 +997,19 @@ def _query_clauses(entries):
 
 
 def _split_query_clauses(clauses):
+    """
+    Groups API query clauses under the maximum request URL length.
+
+    Parameters
+    ----------
+    clauses : iterable of str
+        Individual API query clauses.
+
+    Returns
+    -------
+    list of str
+        Batched API query expressions.
+    """
     batches = []
     current = []
     for clause in clauses:
@@ -651,6 +1039,30 @@ def build_decklist_image_list(
     decklist_format=LIMITLESS_FORMAT,
     progress_callback=None
 ):
+    """
+    Resolves a decklist into card image URLs and missing-card details.
+
+    Parameters
+    ----------
+    deck_lines : iterable of str
+        Decklist lines to resolve.
+    set_records : list of dict
+        Card-set metadata used to map decklist set codes.
+    decklist_format : str
+        Format of the decklist entries.
+    progress_callback : callable, optional
+        Receives lookup stage and progress counts.
+
+    Returns
+    -------
+    tuple
+        Image URLs, missing-card records, and grouped image records.
+
+    Raises
+    ------
+    ValueError
+        If the format is unsupported or no valid cards are present.
+    """
     if decklist_format not in (LIMITLESS_FORMAT, PTCGO_FORMAT):
         raise ValueError("Unsupported decklist format: {}".format(decklist_format))
 
@@ -887,6 +1299,28 @@ def build_decklist_image_list(
 
 
 def get_image(url, target_size=None):
+    """
+    Downloads, caches, and prepares a card image for printing.
+
+    Parameters
+    ----------
+    url : str
+        Image URL.
+    target_size : tuple of int, optional
+        Minimum target width and height in pixels.
+
+    Returns
+    -------
+    PIL.Image.Image
+        Processed card image.
+
+    Raises
+    ------
+    ValueError
+        If the requested image dimensions are invalid.
+    RuntimeError
+        If the image request fails.
+    """
     if target_size is None:
         target_size = (TARGET_W, TARGET_H)
     if len(target_size) != 2:
@@ -943,6 +1377,19 @@ def get_image(url, target_size=None):
 
 
 def has_square_cropped_corners(image):
+    """
+    Detects whether the image has opaque, square-cropped corners.
+
+    Parameters
+    ----------
+    image : PIL.Image.Image
+        Card image to inspect.
+
+    Returns
+    -------
+    bool
+        Whether corner extension should be considered.
+    """
     if "A" not in image.getbands() and "transparency" not in image.info:
         return True
     alpha = image.convert("RGBA").getchannel("A")
@@ -961,10 +1408,38 @@ def has_square_cropped_corners(image):
 
 
 def _pixel_difference(first, second):
+    """
+    Calculates the largest RGB channel difference between two pixels.
+
+    Parameters
+    ----------
+    first, second : tuple
+        Pixel color values.
+
+    Returns
+    -------
+    int
+        Maximum absolute RGB channel difference.
+    """
     return max(abs(int(a) - int(b)) for a, b in zip(first[:3], second[:3]))
 
 
 def _find_edge_transition(samples, max_search):
+    """
+    Finds the first stable color transition in edge samples.
+
+    Parameters
+    ----------
+    samples : sequence of tuple
+        Pixel colors sampled inward from an image edge.
+    max_search : int
+        Maximum transition distance to inspect.
+
+    Returns
+    -------
+    int
+        Transition index, or zero when no stable transition is found.
+    """
     limit = min(max_search, len(samples) - 2)
     for index in range(limit):
         difference = _pixel_difference(samples[index], samples[index + 1])
@@ -981,6 +1456,21 @@ def _find_edge_transition(samples, max_search):
 
 
 def _estimate_existing_border_width(image, max_search):
+    """
+    Estimates the existing border width by sampling scaled image edges.
+
+    Parameters
+    ----------
+    image : PIL.Image.Image
+        Card image to inspect.
+    max_search : int
+        Maximum border width to search in source pixels.
+
+    Returns
+    -------
+    int
+        Estimated border width in source pixels, or zero if undetected.
+    """
     rgb_image = image.convert("RGB")
     width, height = rgb_image.size
     detection_image = rgb_image.copy()
@@ -1014,6 +1504,23 @@ def _estimate_existing_border_width(image, max_search):
 
 
 def _fit_image_dimension(image, target_size, horizontal):
+    """
+    Crops or edge-extends one image dimension to the target size.
+
+    Parameters
+    ----------
+    image : PIL.Image.Image
+        Source image.
+    target_size : int
+        Desired width or height in pixels.
+    horizontal : bool
+        Whether to adjust the width rather than the height.
+
+    Returns
+    -------
+    PIL.Image.Image
+        Image adjusted to the target dimension.
+    """
     current_size = image.width if horizontal else image.height
     if current_size == target_size:
         return image
@@ -1058,6 +1565,21 @@ def _fit_image_dimension(image, target_size, horizontal):
 
 @lru_cache(maxsize=8)
 def _get_rounded_card_mask(width, height, radius):
+    """
+    Creates an antialiased rounded-rectangle alpha mask.
+
+    Parameters
+    ----------
+    width, height : int
+        Mask dimensions in pixels.
+    radius : int
+        Corner radius in pixels.
+
+    Returns
+    -------
+    PIL.Image.Image
+        Grayscale rounded-corner mask.
+    """
     antialias_scale = 4
     mask_size = (width * antialias_scale, height * antialias_scale)
     alpha_mask = Image.new("L", mask_size, 0)
@@ -1070,6 +1592,26 @@ def _get_rounded_card_mask(width, height, radius):
 
 
 def extend_card_corners(image, target_border_width):
+    """
+    Extends a card image's corners to a rounded card border.
+
+    Parameters
+    ----------
+    image : PIL.Image.Image
+        Card image to extend.
+    target_border_width : int or float
+        Desired border width in source pixels.
+
+    Returns
+    -------
+    PIL.Image.Image
+        Copy of the image with extended corners.
+
+    Raises
+    ------
+    ValueError
+        If the requested border width is not positive.
+    """
     if target_border_width <= 0:
         raise ValueError("Target border width must be greater than zero.")
     width, height = image.size

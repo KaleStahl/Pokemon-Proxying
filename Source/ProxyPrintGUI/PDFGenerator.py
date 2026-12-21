@@ -37,7 +37,11 @@ class PDFGenerator:
 
     def __init__(self):
         """
-        Initializes a new instance of the PDFGenerator class.
+        Initializes the image, preview, and border-extension caches.
+
+        Returns
+        -------
+        None
         """
         self._prepared_decklists = {}
         self._preview_images_by_card = {}
@@ -54,15 +58,21 @@ class PDFGenerator:
     @staticmethod
     def _getCardKey(decklist_format, set_code, number):
         """
-        STATIC METHOD: Generates a unique key for a card based on its decklist format, set code, and number.
+        Builds a stable key for a card in a decklist.
 
-        Args:
-            decklist_format (str): The format of the decklist.
-            set_code (str): The set code of the card.
-            number (str): The card number.
+        Parameters
+        ----------
+        decklist_format : str
+            The decklist format.
+        set_code : str
+            The card's set code.
+        number : str
+            The card number or custom image path.
 
-        Returns:
-            tuple: A tuple representing the unique key for the card.
+        Returns
+        -------
+        tuple
+            The normalized decklist format, set code, and card number.
         """
         if set_code.upper() == "CUSTOM":
             number = os.path.normcase(os.path.abspath(number)).upper()
@@ -73,6 +83,25 @@ class PDFGenerator:
     @staticmethod
     @lru_cache(maxsize=64)
     def _loadLocalImage(image_path, target_width, target_height, _modified_ns):
+        """
+        Loads, scales, and adjusts a local card image.
+
+        Parameters
+        ----------
+        image_path : str
+            Path to the source image.
+        target_width : int
+            Minimum output width in pixels.
+        target_height : int
+            Minimum output height in pixels.
+        _modified_ns : int
+            Source modification time used to invalidate cached results.
+
+        Returns
+        -------
+        PIL.Image.Image
+            The processed card image.
+        """
         with Image.open(image_path) as source_image:
             source_image = source_image.copy()
         has_alpha = (
@@ -119,6 +148,28 @@ class PDFGenerator:
 
     @staticmethod
     def _getImageSource(image_source, target_size=None):
+        """
+        Loads a local image or downloads an HTTP image at the requested size.
+
+        Parameters
+        ----------
+        image_source : str
+            Local image path or HTTP(S) URL.
+        target_size : tuple of int, optional
+            Requested image width and height in pixels.
+
+        Returns
+        -------
+        PIL.Image.Image
+            The loaded and processed image.
+
+        Raises
+        ------
+        ValueError
+            If the target dimensions are invalid.
+        FileNotFoundError
+            If a local image path does not exist.
+        """
         if os.path.isfile(image_source):
             if target_size is None:
                 target_size = (proxies.TARGET_W, proxies.TARGET_H)
@@ -148,7 +199,25 @@ class PDFGenerator:
         progress_callback=None,
         options=None
     ):
-        '''Resolve and cache all downloadable card images for a decklist.'''
+        """
+        Resolves a decklist and caches its card images.
+
+        Parameters
+        ----------
+        decklist : str
+            Card entries to resolve.
+        decklist_format : str
+            Format used to parse the decklist.
+        progress_callback : callable, optional
+            Receives lookup progress updates.
+        options : PDFOptions, optional
+            PDF settings used when preparing images.
+
+        Returns
+        -------
+        tuple
+            Image URLs and card entries that could not be resolved.
+        """
         decklist = decklist.strip()
         cache_key = (decklist_format, decklist)
         cached_result = self._prepared_decklists.get(cache_key)
@@ -367,6 +436,26 @@ class PDFGenerator:
         return image_urls, missing_cards
 
     def get_preview_cards(self, decklist, decklist_format=proxies.LIMITLESS_FORMAT):
+        """
+        Creates preview-card records from a decklist.
+
+        Parameters
+        ----------
+        decklist : str
+            Card entries to display.
+        decklist_format : str
+            Format used to parse the decklist.
+
+        Returns
+        -------
+        list of dict
+            Card metadata and associated preview image URLs.
+
+        Raises
+        ------
+        ValueError
+            If the format is unsupported or no valid cards are present.
+        """
         if decklist_format not in (proxies.LIMITLESS_FORMAT, proxies.PTCGO_FORMAT):
             raise ValueError("Unsupported decklist format: {}".format(decklist_format))
 
@@ -411,6 +500,21 @@ class PDFGenerator:
         decklist,
         decklist_format=proxies.LIMITLESS_FORMAT
     ):
+        """
+        Returns deduplicated border-extension choices for a decklist.
+
+        Parameters
+        ----------
+        decklist : str
+            Card entries to inspect.
+        decklist_format : str
+            Format used to parse the decklist.
+
+        Returns
+        -------
+        list of dict
+            Card metadata and detected or selected extension states.
+        """
         cached_items = self._border_extension_items_by_decklist.get(
             (decklist_format, decklist.strip())
         )
@@ -477,6 +581,18 @@ class PDFGenerator:
         return list(items_by_card.values())
 
     def set_border_extension_overrides(self, selections):
+        """
+        Updates card- or image-specific border-extension overrides.
+
+        Parameters
+        ----------
+        selections : dict
+            Selection keys and their enabled states.
+
+        Returns
+        -------
+        None
+        """
         for key, enabled in selections.items():
             if isinstance(key, tuple) and len(key) == 3:
                 card_key = key
@@ -489,13 +605,36 @@ class PDFGenerator:
                 self._border_extension_overrides[key] = bool(enabled)
 
     def get_border_extension_selections(self):
+        """
+        Returns the current card-specific border-extension selections.
+
+        Returns
+        -------
+        dict
+            A copy of the active selections.
+        """
         return dict(self._border_extension_selections)
 
     def clear_border_extension_overrides(self):
+        """
+        Clears all card- and image-specific border-extension selections.
+
+        Returns
+        -------
+        None
+        """
         self._border_extension_overrides.clear()
         self._border_extension_selections.clear()
 
     def get_border_extension_overrides(self):
+        """
+        Returns the current image-specific border-extension overrides.
+
+        Returns
+        -------
+        dict
+            A copy of the active overrides.
+        """
         return dict(self._border_extension_overrides)
 
     def __call__(
@@ -506,7 +645,27 @@ class PDFGenerator:
         decklist_format=proxies.LIMITLESS_FORMAT,
         progress_callback=None
     ):
-        '''Create a PDF from cached images when an output path is supplied.'''
+        """
+        Resolves a decklist and optionally writes its PDF.
+
+        Parameters
+        ----------
+        decklist : str
+            Card entries to process.
+        options : PDFOptions
+            Page layout and image settings.
+        output_file : str, optional
+            Destination PDF path. If omitted, only images are resolved.
+        decklist_format : str
+            Format used to parse the decklist.
+        progress_callback : callable, optional
+            Receives image and PDF progress updates.
+
+        Returns
+        -------
+        tuple
+            Image URLs and card entries that could not be resolved.
+        """
         image_urls, missing_cards = self.fetch_images(
             decklist,
             decklist_format,
@@ -539,6 +698,31 @@ class PDFGenerator:
         border_extension_overrides=None,
         print_image_cache=None
     ):
+        """
+        Renders one preview page from prepared card images.
+
+        Parameters
+        ----------
+        preview_cards : list of dict
+            Cards to render.
+        page_index : int
+            Zero-based page index.
+        options : PDFOptions
+            Page layout and rendering settings.
+        max_width : int
+            Maximum preview width in pixels.
+        max_height : int
+            Maximum preview height in pixels.
+        border_extension_overrides : dict, optional
+            Per-image extension selections.
+        print_image_cache : dict, optional
+            Cache used for prepared print images.
+
+        Returns
+        -------
+        PIL.Image.Image
+            Rendered preview page.
+        """
         if max_width <= 0 or max_height <= 0:
             raise ValueError("Preview dimensions must be greater than zero.")
         if not preview_cards:
@@ -675,6 +859,24 @@ class PDFGenerator:
 
     @staticmethod
     def _draw_card_placeholder(page_image, card, x, y, width, height):
+        """
+        Draws a text placeholder for a card without an image.
+
+        Parameters
+        ----------
+        page_image : PIL.Image.Image
+            Preview page to update.
+        card : dict
+            Card metadata shown in the placeholder.
+        x, y : int
+            Top-left placeholder position in pixels.
+        width, height : int
+            Placeholder dimensions in pixels.
+
+        Returns
+        -------
+        None
+        """
         placeholder = Image.new("RGB", (width, height), (248, 248, 248))
         draw = ImageDraw.Draw(placeholder)
         draw.rectangle(
@@ -719,6 +921,27 @@ class PDFGenerator:
         max_size=None,
         print_image_cache=None
     ):
+        """
+        Prepares a source image for preview or PDF output.
+
+        Parameters
+        ----------
+        image_url : str
+            Image URL or local image path.
+        options : PDFOptions
+            Image processing and card-size settings.
+        extend_corners : bool, optional
+            Whether to extend the image corners automatically when omitted.
+        max_size : tuple of int, optional
+            Maximum returned image dimensions in pixels.
+        print_image_cache : dict, optional
+            Cache for reusable processed images.
+
+        Returns
+        -------
+        PIL.Image.Image
+            Processed card image.
+        """
         cache_key = None
         if print_image_cache is not None:
             cache_key = PDFGenerator._get_print_image_cache_key(
@@ -808,6 +1031,23 @@ class PDFGenerator:
 
     @staticmethod
     def _get_print_image_cache_key(image_url, options, extend_corners):
+        """
+        Builds the cache key for a processed print image.
+
+        Parameters
+        ----------
+        image_url : str
+            Image URL or local image path.
+        options : PDFOptions
+            Settings that affect the processed result.
+        extend_corners : bool or None
+            Corner-extension override.
+
+        Returns
+        -------
+        tuple
+            Source identity and all processing options.
+        """
         source_identity = str(image_url)
         modified_ns = None
         if os.path.isfile(image_url):
@@ -832,6 +1072,19 @@ class PDFGenerator:
 
     @staticmethod
     def _get_target_image_size(options):
+        """
+        Calculates the raster dimensions required by the configured print DPI.
+
+        Parameters
+        ----------
+        options : PDFOptions
+            Card dimensions and target resolution.
+
+        Returns
+        -------
+        tuple of int
+            Target image width and height in pixels.
+        """
         values = (options.card_width, options.card_height, options.target_dpi)
         if any(not math.isfinite(value) or value <= 0 for value in values):
             raise ValueError("Card dimensions and target DPI must be greater than zero.")
@@ -842,6 +1095,24 @@ class PDFGenerator:
 
     @staticmethod
     def get_page_layout(options):
+        """
+        Calculates the card grid and capacity for a PDF page.
+
+        Parameters
+        ----------
+        options : PDFOptions
+            Page, margin, spacing, and card-size settings.
+
+        Returns
+        -------
+        tuple of int
+            Column count, row count, configured capacity, and maximum capacity.
+
+        Raises
+        ------
+        ValueError
+            If the configured cards cannot fit the selected page.
+        """
         if (
             not math.isfinite(options.card_width)
             or not math.isfinite(options.card_height)
@@ -904,6 +1175,19 @@ class PDFGenerator:
 
     @staticmethod
     def get_effective_geometry(options):
+        """
+        Returns card dimensions, spacing, and margins after autofit.
+
+        Parameters
+        ----------
+        options : PDFOptions
+            Page layout settings.
+
+        Returns
+        -------
+        tuple of float
+            Card width and height, spacing, and page margins in points.
+        """
         if not options.autofit:
             return (
                 options.card_width,
@@ -948,6 +1232,21 @@ class PDFGenerator:
 
     @staticmethod
     def get_page_count(image_count, options):
+        """
+        Calculates the number of PDF pages required for the card images.
+
+        Parameters
+        ----------
+        image_count : int
+            Number of card images.
+        options : PDFOptions
+            Page layout and card-back settings.
+
+        Returns
+        -------
+        int
+            Number of front and, if enabled, back pages.
+        """
         cards_per_page = PDFGenerator.get_page_layout(options)[2]
         front_page_count = math.ceil(image_count / cards_per_page)
         return front_page_count * (2 if options.card_backs else 1)
@@ -960,6 +1259,26 @@ class PDFGenerator:
         border_extension_overrides=None,
         print_image_cache=None
     ):
+        """
+        Writes card images and optional backs to a PDF file.
+
+        Parameters
+        ----------
+        image_urls : list of str
+            Card image sources in print order.
+        output_file : str
+            Destination PDF path.
+        options : PDFOptions
+            Page layout, image, and identifier settings.
+        border_extension_overrides : dict, optional
+            Image-specific corner-extension selections.
+        print_image_cache : dict, optional
+            Cache for processed print images.
+
+        Returns
+        -------
+        None
+        """
         page_width = options.page_width
         page_height = options.page_height
         columns, _, cards_per_page, _ = PDFGenerator.get_page_layout(options)
@@ -1097,6 +1416,27 @@ class PDFGenerator:
         orientation,
         flip_edge
     ):
+        """
+        Mirrors a card position for the configured duplex flip edge.
+
+        Parameters
+        ----------
+        x, y : float
+            Front-side card position in points.
+        card_width, card_height : float
+            Card dimensions in points.
+        page_width, page_height : float
+            Page dimensions in points.
+        orientation : str
+            Page orientation.
+        flip_edge : str
+            Duplex flip edge.
+
+        Returns
+        -------
+        tuple of float
+            Mirrored x and y coordinates.
+        """
         if orientation not in ("portrait", "landscape"):
             raise ValueError("PDF orientation must be portrait or landscape.")
         if flip_edge not in ("long", "short"):
@@ -1123,6 +1463,32 @@ class PDFGenerator:
         requested_font_size,
         justification
     ):
+        """
+        Draws a configured text identifier onto a PDF card.
+
+        Parameters
+        ----------
+        pdf : reportlab.pdfgen.canvas.Canvas
+            PDF canvas to draw on.
+        text : str
+            Identifier text.
+        x, y : float
+            Card origin in points.
+        card_width, card_height : float
+            Card dimensions in points.
+        bold, italic : bool
+            Font style settings.
+        color : str
+            Hexadecimal text color.
+        requested_font_size : float
+            Maximum identifier font size in points.
+        justification : str
+            Text alignment within the identifier area.
+
+        Returns
+        -------
+        None
+        """
         font_name, font_size, text_offset, baseline_inset, _ = (
             PDFGenerator._get_identifier_layout(
                 text,
@@ -1157,6 +1523,34 @@ class PDFGenerator:
         requested_font_size,
         justification
     ):
+        """
+        Draws the configured text identifier onto a preview image.
+
+        Parameters
+        ----------
+        draw : PIL.ImageDraw.ImageDraw
+            Preview drawing context.
+        text : str
+            Identifier text.
+        x, y : int
+            Card origin in preview pixels.
+        card_width_points, card_height_points : float
+            Card dimensions in points.
+        scale : float
+            Preview scaling factor.
+        bold, italic : bool
+            Font style settings.
+        color : str
+            Hexadecimal text color.
+        requested_font_size : float
+            Maximum identifier font size in points.
+        justification : str
+            Text alignment within the identifier area.
+
+        Returns
+        -------
+        None
+        """
         font_name, font_size, _, baseline_inset, right_inset = (
             PDFGenerator._get_identifier_layout(
                 text,
@@ -1223,6 +1617,32 @@ class PDFGenerator:
         requested_font_size=8,
         justification="left"
     ):
+        """
+        Calculates identifier font and placement values.
+
+        Parameters
+        ----------
+        text : str
+            Identifier text to size.
+        card_width, card_height : float
+            Card dimensions in points.
+        bold, italic : bool
+            Font style settings.
+        requested_font_size : float
+            Maximum font size in points.
+        justification : str
+            Text alignment within the identifier area.
+
+        Returns
+        -------
+        tuple
+            Font name and size, text offset, baseline inset, and right inset.
+
+        Raises
+        ------
+        ValueError
+            If the style, dimensions, or text cannot be rendered.
+        """
         if justification not in ("left", "center", "right"):
             raise ValueError("Identifier justification must be left, center, or right.")
         if not math.isfinite(requested_font_size) or requested_font_size <= 0:

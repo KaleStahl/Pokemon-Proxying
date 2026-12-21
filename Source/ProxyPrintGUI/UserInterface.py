@@ -37,20 +37,18 @@ class UserInterface:
     Class to create the application GUI.
     """
 
-    _root = None # Stores the tkinter root object for use in the class methods.
-    _menuBar = None # Stores the menu bar object for use in the class methods.
-    _fileMenu = None # Stores the file menu object for use in the class methods.
-    _helpMenu = None # Stores the help menu object for use in the class methods.
-
     def __init__(self, root):
         """
         Initializes the UserInterface class with the given root window.
 
-        Args:
-            root (tk.Tk): The root tkinter window.
+        Parameters
+        ----------
+        root : tk.Tk
+            The root tkinter window.
 
-        Returns:
-            None.
+        Returns
+        -------
+        None
 
         """
         self._root = root
@@ -2338,12 +2336,28 @@ class UserInterface:
 
     @staticmethod
     def _recentWorkspacesFile():
+        """
+        Returns the local persistence path for recent workspaces.
+
+        Returns
+        -------
+        str
+            The path to the recent-workspaces JSON file.
+        """
         return os.path.join(
             os.path.dirname(proxies.CARD_LOOKUP_CACHE_PATH),
             "recent_workspaces.json"
         )
 
     def _loadRecentWorkspaces(self):
+        """
+        Loads and normalizes up to three recent workspace paths.
+
+        Returns
+        -------
+        list of str
+            Recent workspace paths, newest first.
+        """
         try:
             with open(self._recentWorkspacesFile(), "r", encoding="utf-8") as file:
                 workspaces = json.load(file)
@@ -2378,6 +2392,13 @@ class UserInterface:
         return recent_workspaces[:3]
 
     def _saveRecentWorkspaces(self):
+        """
+        Persists the current recent-workspace list.
+
+        Returns
+        -------
+        None
+        """
         recent_workspaces_file = self._recentWorkspacesFile()
         try:
             os.makedirs(os.path.dirname(recent_workspaces_file), exist_ok=True)
@@ -2391,6 +2412,18 @@ class UserInterface:
         return None
 
     def _recordRecentWorkspace(self, path):
+        """
+        Adds a workspace to the front of the persisted recent-workspace list.
+
+        Parameters
+        ----------
+        path : str
+            The workspace path to record.
+
+        Returns
+        -------
+        None
+        """
         absolute_path = os.path.abspath(os.path.expanduser(path))
         normalized_path = os.path.normcase(absolute_path)
         recent_workspaces = [
@@ -2404,6 +2437,13 @@ class UserInterface:
         return None
 
     def _refreshRecentWorkspaceMenu(self):
+        """
+        Rebuilds the recent-workspace submenu from the current path list.
+
+        Returns
+        -------
+        None
+        """
         menu = getattr(self, "_recent_workspace_menu", None)
         if menu is None:
             return None
@@ -2552,6 +2592,19 @@ class UserInterface:
         return self._loadWorkspace(path)
 
     def _loadWorkspace(self, path):
+        """
+        Loads a workspace file after validating its stored options and data.
+
+        Parameters
+        ----------
+        path : str
+            The workspace file to load.
+
+        Returns
+        -------
+        None
+            Returns ``None`` after loading or reporting a load failure.
+        """
         if self._generation_active:
             messagebox.showinfo(
                 "Generation in progress",
